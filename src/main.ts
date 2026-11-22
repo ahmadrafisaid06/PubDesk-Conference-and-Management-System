@@ -428,6 +428,7 @@ let submissionsSearchQuery: string = ''
 let submissionsStatusFilter: string = 'all'
 let currentConf: Conference = conferences[0]
 let activeModal: 'profile' | 'about' | null = null
+let postLoginRedirect: AuthorView | null = null
 
 const appEl = document.querySelector<HTMLDivElement>('#app')!
 
@@ -1508,7 +1509,10 @@ function attachEventListeners() {
   document.getElementById('dash-logo-home')?.addEventListener('click', () => navigateTo('home'))
 
   // Auth Back to Home button
-  document.getElementById('btn-auth-back-home')?.addEventListener('click', () => navigateTo('home'))
+  document.getElementById('btn-auth-back-home')?.addEventListener('click', () => {
+    postLoginRedirect = null
+    navigateTo('home')
+  })
 
   // Navbar Links
   document.getElementById('nav-beranda')?.addEventListener('click', (e) => {
@@ -1531,7 +1535,10 @@ function attachEventListeners() {
   })
 
   // Navbar Auth Action Buttons
-  document.getElementById('btn-masuk')?.addEventListener('click', () => navigateTo('login'))
+  document.getElementById('btn-masuk')?.addEventListener('click', () => {
+    postLoginRedirect = null
+    navigateTo('login')
+  })
   document.getElementById('btn-to-dashboard')?.addEventListener('click', () => navigateTo('dashboard'))
   document.getElementById('btn-logout-nav')?.addEventListener('click', () => {
     currentUser = null
@@ -1582,7 +1589,10 @@ function attachEventListeners() {
 
   const openSubmitAction = () => {
     if (!currentUser) {
-      currentUser = usersDB[0]
+      postLoginRedirect = 'submit-paper'
+      showToast('Silakan login terlebih dahulu untuk melakukan submit paper.')
+      navigateTo('login')
+      return
     }
     authorCurrentView = 'submit-paper'
     navigateTo('dashboard')
@@ -1634,7 +1644,12 @@ function attachEventListeners() {
     }
 
     showToast(`Selamat datang kembali, ${currentUser.name}!`)
-    authorCurrentView = 'my-submissions'
+    if (postLoginRedirect) {
+      authorCurrentView = postLoginRedirect
+      postLoginRedirect = null
+    } else {
+      authorCurrentView = 'my-submissions'
+    }
     navigateTo('dashboard')
   })
 
@@ -1657,7 +1672,12 @@ function attachEventListeners() {
     currentUser = newUser
 
     showToast(`Registrasi akun berhasil! Selamat datang, ${name}.`)
-    authorCurrentView = 'my-submissions'
+    if (postLoginRedirect) {
+      authorCurrentView = postLoginRedirect
+      postLoginRedirect = null
+    } else {
+      authorCurrentView = 'my-submissions'
+    }
     navigateTo('dashboard')
   })
 
