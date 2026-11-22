@@ -505,7 +505,7 @@ function renderHomepage(): string {
     .map(
       (c) => `
     <div class="conf-card" data-conf-id="${c.id}" role="button" tabindex="0" aria-label="Lihat detail ${c.shortName}">
-      <div class="conf-card-image" style="background: linear-gradient(135deg, ${c.colorFrom} 0%, ${c.colorTo} 100%);">
+      <div class="conf-card-image">
         ${icons.image}
       </div>
       <div class="conf-card-body">
@@ -517,37 +517,51 @@ function renderHomepage(): string {
     .join('')
 
   const timelineSteps = [
-    { label: 'Call for Paper', date: '15 Sep', status: 'done' },
-    { label: 'Batas Submit', date: '20 Okt', status: 'active' },
-    { label: 'Review', date: '1 Nov', status: 'upcoming' },
-    { label: 'Konferensi', date: '12 Nov', status: 'upcoming' },
+    { num: 1, label: 'Call for Paper', date: '12 Sep', isDone: true },
+    { num: 2, label: 'Batas Submit', date: '20 Okt', isDone: false },
+    { num: 3, label: 'Review', date: '1 Nov', isDone: false },
+    { num: 4, label: 'Konferensi', date: '12 Nov', isDone: false },
   ]
 
   const timelineHTML = timelineSteps
     .map(
-      (s, i) => `
-    <div class="timeline-step">
-      <div class="timeline-dot ${s.status === 'done' ? 'done' : s.status === 'active' ? 'active' : ''}">
-        ${
-          s.status === 'done'
-            ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5"><path d="M20 6L9 17l-5-5"/></svg>`
-            : i + 1
-        }
+      (s) => `
+    <div class="timeline-step-clean">
+      <div class="timeline-dot-clean ${s.isDone ? 'active' : ''}">
+        ${s.num}
       </div>
-      <div class="timeline-step-info">
-        <div class="timeline-step-name">${s.label}</div>
-        <div class="timeline-step-date">${s.date}</div>
-      </div>
+      <div class="timeline-name-clean">${s.label}</div>
+      <div class="timeline-date-clean">${s.date}</div>
     </div>`
     )
     .join('')
 
   return `
   <div class="page active" id="page-home">
+    <!-- HERO SECTION -->
+    <section class="home-hero">
+      <div class="home-hero-inner">
+        <div class="home-hero-content">
+          <h1 class="home-hero-title">
+            Conference and Management<br />System
+          </h1>
+          <p class="home-hero-subtitle">
+            Satu platform publikasi, konferensi, dan kolaborasi akademik yang lebih efisien.
+          </p>
+          <button class="btn-hero-explore" id="btn-hero-explore">
+            Jelajahi konferensi
+          </button>
+        </div>
+        <div class="home-hero-image-box">
+          ${icons.image}
+        </div>
+      </div>
+    </section>
+
     <div class="main-content">
       <div class="main-inner">
         <!-- UPCOMING CONFERENCES -->
-        <div class="content-section">
+        <div class="content-section" id="sec-konferensi">
           <div class="section-header">
             <h2 class="section-title">Konferensi yang akan datang</h2>
             <a href="#" class="section-link" id="link-lihat-semua">
@@ -561,14 +575,10 @@ function renderHomepage(): string {
 
         <!-- TIMELINE -->
         <div class="content-section">
-          <div class="timeline-section">
-            <div class="timeline-label">Timeline konferensi</div>
-            <div class="timeline-track">
-              <div class="timeline-line"></div>
-              <div class="timeline-line-progress"></div>
-              <div class="timeline-steps">
-                ${timelineHTML}
-              </div>
+          <div class="timeline-section-clean">
+            <div class="timeline-title-clean">Timeline konferensi</div>
+            <div class="timeline-steps-clean">
+              ${timelineHTML}
             </div>
           </div>
         </div>
@@ -1527,6 +1537,11 @@ function attachEventListeners() {
     currentUser = null
     showToast('Anda telah berhasil keluar.')
     navigateTo('home')
+  })
+
+  // Home: Hero Explore Button
+  document.getElementById('btn-hero-explore')?.addEventListener('click', () => {
+    document.getElementById('sec-konferensi')?.scrollIntoView({ behavior: 'smooth' })
   })
 
   // Home: Lihat Semua Link

@@ -78,6 +78,14 @@ const icons = {
     <circle cx="11" cy="11" r="8"/>
     <line x1="21" y1="21" x2="16.65" y2="16.65"/>
   </svg>`,
+  edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:13px;height:13px;">
+    <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
+    <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
+  </svg>`,
+  trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:13px;height:13px;">
+    <polyline points="3 6 5 6 21 6"/>
+    <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
+  </svg>`,
 }
 
 // ─────────────────────────────────────────
@@ -107,6 +115,14 @@ interface ReviewerItem {
   status: 'Aktif' | 'Nonaktif'
 }
 
+interface SessionItem {
+  id: string
+  name: string
+  time: string
+  location: string
+  paperCount: number
+}
+
 interface MonitoringItem {
   paperId: string
   reviewer: string
@@ -133,9 +149,27 @@ interface AdminState {
   reviewerSearch: string
   monitoringReviewerFilter: string
   monitoringStatusFilter: string
-  modal: 'tambahReviewer' | 'eksporData' | 'detailPaper' | null
+  modal:
+    | 'tambahReviewer'
+    | 'eksporData'
+    | 'detailPaper'
+    | 'editSubmission'
+    | 'editReviewer'
+    | 'tambahSesi'
+    | null
   activePaperDetail: SubmissionItem | null
+  editingSubmission: SubmissionItem | null
+  editingReviewer: ReviewerItem | null
+  sessionsSubTab: 'sessions' | 'jadwal' | 'proceedings'
 }
+
+const adminProfile = {
+  name: 'Admin PubDesk',
+  email: 'admin@pubdesk.org',
+}
+
+let ADMIN_EMAIL = 'admin@pubdesk.org'
+let ADMIN_PASSWORD = 'admin123'
 
 const state: AdminState = {
   isLoggedIn: false,
@@ -147,7 +181,41 @@ const state: AdminState = {
   monitoringStatusFilter: 'all',
   modal: null,
   activePaperDetail: null,
+  editingSubmission: null,
+  editingReviewer: null,
+  sessionsSubTab: 'sessions',
 }
+
+const sessionsData: SessionItem[] = [
+  {
+    id: 'S-01',
+    name: 'AI & Data Science',
+    time: '12 Nov • 09:00',
+    location: 'Ruang A',
+    paperCount: 6,
+  },
+  {
+    id: 'S-02',
+    name: 'Information Systems',
+    time: '12 Nov • 13:00',
+    location: 'Ruang B',
+    paperCount: 5,
+  },
+  {
+    id: 'S-03',
+    name: 'Cyber Security',
+    time: '13 Nov • 09:00',
+    location: 'Ruang C',
+    paperCount: 4,
+  },
+  {
+    id: 'S-04',
+    name: 'Digital Innovation',
+    time: '13 Nov • 13:00',
+    location: 'Ruang A',
+    paperCount: 7,
+  },
+]
 
 // Initial Data matching screenshots exactly
 const submissionsData: SubmissionItem[] = [
@@ -417,7 +485,7 @@ function renderSidebar(): string {
       <div class="sidebar-profile">
         <div class="sidebar-profile-avatar">AD</div>
         <div class="sidebar-profile-info">
-          <div class="sidebar-profile-name">Admin PubDesk</div>
+          <div class="sidebar-profile-name">${adminProfile.name}</div>
           <div class="sidebar-profile-role">Administrator</div>
         </div>
       </div>
@@ -443,10 +511,10 @@ function renderHeader(): string {
     subtitle = 'Pantau progres dan tenggat proses review.'
   } else if (state.currentTab === 'sessions') {
     title = 'Sessions & Publication'
-    subtitle = 'Jadwal sesi presentasi dan prosiding konferensi.'
+    subtitle = 'Atur sesi presentasi dan kesiapan proceedings.'
   } else if (state.currentTab === 'settings') {
-    title = 'Pengaturan Sistem'
-    subtitle = 'Konfigurasi parameter konferensi dan akun admin.'
+    title = 'Pengaturan Akun Admin'
+    subtitle = 'Kelola profil administrator dan kata sandi akun Admin PubDesk.'
   }
 
   return `
@@ -623,6 +691,18 @@ function renderSubmissionsScreen(): string {
           <span class="status-pill ${badgeClass}">${sub.status}</span>
         </td>
         <td>${sub.date}</td>
+        <td>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <button class="btn-action-edit btn-sub-edit" data-id="${sub.id}" title="Edit paper">
+              ${icons.edit}
+              <span>Edit</span>
+            </button>
+            <button class="btn-action-delete btn-sub-delete" data-id="${sub.id}" title="Hapus paper">
+              ${icons.trash}
+              <span>Hapus</span>
+            </button>
+          </div>
+        </td>
       </tr>
     `
     })
@@ -664,10 +744,11 @@ function renderSubmissionsScreen(): string {
             <th>AUTHOR</th>
             <th>STATUS</th>
             <th>TANGGAL</th>
+            <th>AKSI</th>
           </tr>
         </thead>
         <tbody>
-          ${rowsHtml || `<tr><td colspan="5" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada data paper yang sesuai.</td></tr>`}
+          ${rowsHtml || `<tr><td colspan="6" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada data paper yang sesuai.</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -697,6 +778,18 @@ function renderReviewersScreen(): string {
         <td>${rev.paperCount}</td>
         <td>
           <span class="status-pill ${badgeClass}">${rev.status}</span>
+        </td>
+        <td>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <button class="btn-action-edit btn-rev-edit" data-id="${rev.id}" title="Edit reviewer">
+              ${icons.edit}
+              <span>Edit</span>
+            </button>
+            <button class="btn-action-delete btn-rev-delete" data-id="${rev.id}" title="Hapus reviewer">
+              ${icons.trash}
+              <span>Hapus</span>
+            </button>
+          </div>
         </td>
       </tr>
     `
@@ -731,10 +824,11 @@ function renderReviewersScreen(): string {
             <th>BIDANG KEAHLIAN</th>
             <th>PAPER</th>
             <th>STATUS</th>
+            <th>AKSI</th>
           </tr>
         </thead>
         <tbody>
-          ${rowsHtml || `<tr><td colspan="5" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada reviewer ditemukan.</td></tr>`}
+          ${rowsHtml || `<tr><td colspan="6" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada reviewer ditemukan.</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -824,65 +918,150 @@ function renderMonitoringScreen(): string {
 // EXTRA SCREENS: SESSIONS & SETTINGS
 // ─────────────────────────────────────────
 function renderSessionsScreen(): string {
-  return `
-    <div class="table-card" style="padding: 24px;">
-      <h3 style="font-size: 16px; margin-bottom: 12px; color:#0f172a;">Jadwal Sesi Presentasi & Prosiding</h3>
-      <p style="color:#64748b; font-size: 13.5px; margin-bottom: 24px;">
-        Kelola ruangan, waktu presentasi author, dan kompilasi buku prosiding konferensi PubDesk.
-      </p>
+  let subContent = ''
 
-      <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap: 16px;">
-        <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px;">
-          <div style="font-weight: 600; color:#0f172a; margin-bottom: 4px;">Sesi 1: Artificial Intelligence</div>
-          <div style="font-size: 12.5px; color:#64748b;">Ruang Melati • 12 Nov, 09:00 - 11:30</div>
-          <div style="margin-top: 12px; font-size: 13px; color:#1e293b;">6 Paper Terjadwal</div>
+  if (state.sessionsSubTab === 'sessions') {
+    const rowsHtml = sessionsData
+      .map(
+        (ses) => `
+      <tr>
+        <td class="table-id-cell">${ses.id}</td>
+        <td class="table-title-cell">${ses.name}</td>
+        <td>${ses.time}</td>
+        <td>${ses.location}</td>
+        <td>${ses.paperCount} paper</td>
+      </tr>
+    `
+      )
+      .join('')
+
+    subContent = `
+      <div class="table-card" style="margin-bottom: 20px;">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>NAMA SESI</th>
+              <th>WAKTU</th>
+              <th>LOKASI</th>
+              <th>PAPER</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="5" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada sesi presentasi.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="table-card" style="padding: 22px 26px; display: flex; align-items: center; justify-content: space-between;">
+        <div>
+          <h4 style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0 0 5px 0;">Status proceedings</h4>
+          <p style="font-size: 13px; color: #64748b; margin: 0;">36 dari 42 final paper siap dipublikasikan.</p>
         </div>
-        <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px;">
-          <div style="font-weight: 600; color:#0f172a; margin-bottom: 4px;">Sesi 2: Cyber Security</div>
-          <div style="font-size: 12.5px; color:#64748b;">Ruang Anggrek • 12 Nov, 13:00 - 15:30</div>
-          <div style="margin-top: 12px; font-size: 13px; color:#1e293b;">5 Paper Terjadwal</div>
-        </div>
-        <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px;">
-          <div style="font-weight: 600; color:#0f172a; margin-bottom: 4px;">Sesi 3: Information Systems</div>
-          <div style="font-size: 12.5px; color:#64748b;">Ruang Cempaka • 13 Nov, 09:00 - 11:30</div>
-          <div style="margin-top: 12px; font-size: 13px; color:#1e293b;">7 Paper Terjadwal</div>
+        <div>
+          <span style="background: #e6f9ed; color: #15803d; font-size: 12.5px; font-weight: 600; padding: 5px 14px; border-radius: 999px;">86% siap</span>
         </div>
       </div>
+    `
+  } else if (state.sessionsSubTab === 'jadwal') {
+    subContent = `
+      <div class="table-card" style="padding: 24px;">
+        <h4 style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0 0 8px 0;">Jadwal Presentasi Konferensi</h4>
+        <p style="font-size: 13px; color: #64748b; margin: 0 0 20px 0;">Daftar alokasi waktu dan ruangan untuk setiap sesi presentasi.</p>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;">
+          ${sessionsData
+            .map(
+              (s) => `
+            <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; background: #fafbfd;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-size: 12px; font-weight: 700; color: #0284c7; background: #e0f2fe; padding: 2px 8px; border-radius: 4px;">${s.id}</span>
+                <span style="font-size: 12.5px; color: #64748b;">${s.paperCount} Paper</span>
+              </div>
+              <h5 style="font-size: 14.5px; font-weight: 600; color: #0f172a; margin: 0 0 6px 0;">${s.name}</h5>
+              <div style="font-size: 13px; color: #475569;">📍 ${s.location} • ⏰ ${s.time}</div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+  } else if (state.sessionsSubTab === 'proceedings') {
+    subContent = `
+      <div class="table-card" style="padding: 24px;">
+        <h4 style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0 0 8px 0;">Kesiapan Buku Prosiding (Proceedings)</h4>
+        <p style="font-size: 13px; color: #64748b; margin: 0 0 20px 0;">Progres kompilasi naskah final paper ke dalam prosiding ICTI 2026.</p>
+        <div style="display: flex; flex-direction: column; gap: 12px; max-width: 600px;">
+          <div style="display: flex; justify-content: space-between; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; font-size: 13px;">
+            <span style="color: #64748b;">ISBN Prosiding:</span>
+            <span style="font-weight: 600; color: #0f172a;">978-602-456-789-0 (Terdaftar)</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; font-size: 13px;">
+            <span style="color: #64748b;">Naskah Kamera Siap (Camera-ready):</span>
+            <span style="font-weight: 600; color: #16a34a;">36 dari 42 Paper Diterima</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; font-size: 13px;">
+            <span style="color: #64748b;">Cover & Kata Pengantar:</span>
+            <span style="font-weight: 600; color: #16a34a;">Selesai Disusun</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; font-size: 13px;">
+            <span style="color: #64748b;">Target Penerbitan:</span>
+            <span style="font-weight: 600; color: #0284c7;">25 November 2026</span>
+          </div>
+        </div>
+      </div>
+    `
+  }
+
+  return `
+    <div class="sessions-tabs-bar">
+      <div class="sessions-tabs-left">
+        <button class="sessions-tab-item ${state.sessionsSubTab === 'sessions' ? 'active' : ''}" data-session-tab="sessions">Sessions</button>
+        <button class="sessions-tab-item ${state.sessionsSubTab === 'jadwal' ? 'active' : ''}" data-session-tab="jadwal">Jadwal</button>
+        <button class="sessions-tab-item ${state.sessionsSubTab === 'proceedings' ? 'active' : ''}" data-session-tab="proceedings">Proceedings</button>
+      </div>
+      <button class="btn-dark" id="btn-add-session" style="height: 38px; padding: 0 18px;">
+        Tambah sesi
+      </button>
     </div>
+
+    ${subContent}
   `
 }
 
 function renderSettingsScreen(): string {
   return `
-    <div class="table-card" style="padding: 24px; max-width: 680px;">
-      <h3 style="font-size: 16px; margin-bottom: 8px; color:#0f172a;">Pengaturan Akun & Konferensi</h3>
-      <p style="color:#64748b; font-size: 13.5px; margin-bottom: 24px;">
-        Sesuaikan profil administrator dan parameter sistem PubDesk.
+    <div class="table-card" style="padding: 28px 32px; max-width: 620px;">
+      <h3 style="font-size: 16px; margin-bottom: 6px; color:#0f172a;">Profil Akun Administrator</h3>
+      <p style="color:#64748b; font-size: 13px; margin-bottom: 24px;">
+        Sesuaikan profil data diri dan kata sandi akun administrator PubDesk.
       </p>
 
-      <div class="form-group">
-        <label class="form-label">Nama Administrator</label>
-        <input type="text" class="form-control" value="Admin PubDesk" />
-      </div>
+      <form id="form-admin-settings">
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Nama Administrator</label>
+          <input type="text" id="admin-set-name" class="form-control" value="${adminProfile.name}" required />
+        </div>
 
-      <div class="form-group">
-        <label class="form-label">Email Administrator</label>
-        <input type="email" class="form-control" value="admin@pubdesk.org" />
-      </div>
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Email Administrator</label>
+          <input type="email" id="admin-set-email" class="form-control" value="${adminProfile.email}" required />
+        </div>
 
-      <div class="form-group">
-        <label class="form-label">Nama Konferensi Aktif</label>
-        <input type="text" class="form-control" value="ICTI 2026 - International Conference on Technology & Innovation" />
-      </div>
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Kata Sandi Baru (Opsional)</label>
+          <input type="password" id="admin-set-new-password" class="form-control" placeholder="Biarkan kosong jika tidak ingin mengubah" />
+        </div>
 
-      <div class="form-group">
-        <label class="form-label">Batas Waktu Review Maksimal (Hari)</label>
-        <input type="number" class="form-control" value="14" />
-      </div>
+        <div class="form-group" style="margin-bottom: 24px;">
+          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Konfirmasi Kata Sandi Baru</label>
+          <input type="password" id="admin-set-confirm-password" class="form-control" placeholder="Ulangi kata sandi baru" />
+        </div>
 
-      <button class="btn-dark" style="margin-top: 12px;" onclick="alert('Pengaturan berhasil disimpan!')">
-        Simpan Perubahan
-      </button>
+        <button type="submit" class="btn-dark" style="margin-top: 4px;">
+          Simpan Perubahan
+        </button>
+      </form>
     </div>
   `
 }
@@ -917,6 +1096,130 @@ function renderModals(): string {
             <div class="adm-modal-footer">
               <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
               <button type="submit" class="btn-dark">Simpan Reviewer</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'editSubmission' && state.editingSubmission) {
+    const sub = state.editingSubmission
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">Edit Submisi Paper (${sub.id})</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+          <form id="form-edit-submission">
+            <div class="form-group">
+              <label class="form-label">ID Paper</label>
+              <input type="text" class="form-control" value="${sub.id}" disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Judul Paper</label>
+              <input type="text" id="edit-sub-title" class="form-control" value="${sub.title}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Author</label>
+              <input type="text" id="edit-sub-author" class="form-control" value="${sub.author}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Status</label>
+              <select id="edit-sub-status" class="form-control" style="cursor:pointer;">
+                <option value="Submitted" ${sub.status === 'Submitted' ? 'selected' : ''}>Submitted</option>
+                <option value="Under Review" ${sub.status === 'Under Review' ? 'selected' : ''}>Under Review</option>
+                <option value="Accepted" ${sub.status === 'Accepted' ? 'selected' : ''}>Accepted</option>
+                <option value="Revision" ${sub.status === 'Revision' ? 'selected' : ''}>Revision</option>
+                <option value="Rejected" ${sub.status === 'Rejected' ? 'selected' : ''}>Rejected</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tanggal Submisi</label>
+              <input type="text" id="edit-sub-date" class="form-control" value="${sub.date}" required />
+            </div>
+            <div class="adm-modal-footer">
+              <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
+              <button type="submit" class="btn-dark">Simpan Perubahan</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'editReviewer' && state.editingReviewer) {
+    const rev = state.editingReviewer
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">Edit Data Reviewer (${rev.id})</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+          <form id="form-edit-reviewer">
+            <div class="form-group">
+              <label class="form-label">ID Reviewer</label>
+              <input type="text" class="form-control" value="${rev.id}" disabled style="background:#f1f5f9; cursor:not-allowed;" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Nama Reviewer</label>
+              <input type="text" id="edit-rev-name" class="form-control" value="${rev.name}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Bidang Keahlian</label>
+              <input type="text" id="edit-rev-expertise" class="form-control" value="${rev.expertise}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Jumlah Paper</label>
+              <input type="number" id="edit-rev-count" class="form-control" value="${rev.paperCount}" min="0" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Status</label>
+              <select id="edit-rev-status" class="form-control" style="cursor:pointer;">
+                <option value="Aktif" ${rev.status === 'Aktif' ? 'selected' : ''}>Aktif</option>
+                <option value="Nonaktif" ${rev.status === 'Nonaktif' ? 'selected' : ''}>Nonaktif</option>
+              </select>
+            </div>
+            <div class="adm-modal-footer">
+              <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
+              <button type="submit" class="btn-dark">Simpan Perubahan</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'tambahSesi') {
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">Tambah Sesi Presentasi Baru</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+          <form id="form-tambah-sesi">
+            <div class="form-group">
+              <label class="form-label">Nama Sesi</label>
+              <input type="text" id="add-session-name" class="form-control" placeholder="Contoh: Machine Learning & Big Data" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Waktu Sesi</label>
+              <input type="text" id="add-session-time" class="form-control" placeholder="Contoh: 14 Nov • 09:00" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Lokasi / Ruangan</label>
+              <input type="text" id="add-session-location" class="form-control" placeholder="Contoh: Ruang B" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Jumlah Paper</label>
+              <input type="number" id="add-session-papers" class="form-control" value="5" min="1" required />
+            </div>
+            <div class="adm-modal-footer">
+              <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
+              <button type="submit" class="btn-dark">Simpan Sesi</button>
             </div>
           </form>
         </div>
@@ -995,12 +1298,6 @@ function renderApp(): void {
 }
 
 // ─────────────────────────────────────────
-// ADMIN CREDENTIALS
-// ─────────────────────────────────────────
-const ADMIN_EMAIL = 'admin@pubdesk.org'
-const ADMIN_PASSWORD = 'admin123'
-
-// ─────────────────────────────────────────
 // EVENT LISTENERS
 // ─────────────────────────────────────────
 function attachLoginEvents(): void {
@@ -1069,6 +1366,58 @@ function attachDashboardEvents(): void {
     renderApp()
   })
 
+  // Submissions: Edit Action
+  document.querySelectorAll<HTMLButtonElement>('.btn-sub-edit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const item = submissionsData.find((s) => s.id === id)
+      if (item) {
+        state.editingSubmission = { ...item }
+        state.modal = 'editSubmission'
+        renderApp()
+      }
+    })
+  })
+
+  // Submissions: Delete Action
+  document.querySelectorAll<HTMLButtonElement>('.btn-sub-delete').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const index = submissionsData.findIndex((s) => s.id === id)
+      if (index !== -1) {
+        const item = submissionsData[index]
+        if (confirm(`Apakah Anda yakin ingin menghapus paper "${item.title}" (${item.id})?`)) {
+          submissionsData.splice(index, 1)
+          renderApp()
+          showAdminToast(`Paper ${id} berhasil dihapus.`)
+        }
+      }
+    })
+  })
+
+  // Submit Edit Submission Form
+  document.getElementById('form-edit-submission')?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (!state.editingSubmission) return
+    const id = state.editingSubmission.id
+    const title = (document.getElementById('edit-sub-title') as HTMLInputElement)?.value.trim()
+    const author = (document.getElementById('edit-sub-author') as HTMLInputElement)?.value.trim()
+    const status = (document.getElementById('edit-sub-status') as HTMLSelectElement)?.value as SubmissionItem['status']
+    const date = (document.getElementById('edit-sub-date') as HTMLInputElement)?.value.trim()
+
+    const item = submissionsData.find((s) => s.id === id)
+    if (item) {
+      item.title = title
+      item.author = author
+      item.status = status
+      item.date = date
+    }
+    state.modal = null
+    state.editingSubmission = null
+    renderApp()
+    showAdminToast(`Data paper ${id} berhasil diperbarui!`)
+  })
+
   // Search reviewer
   const revSearchInput = document.getElementById('input-reviewer-search') as HTMLInputElement | null
   revSearchInput?.addEventListener('input', (e) => {
@@ -1087,6 +1436,58 @@ function attachDashboardEvents(): void {
     renderApp()
   })
 
+  // Reviewers: Edit Action
+  document.querySelectorAll<HTMLButtonElement>('.btn-rev-edit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const item = reviewersData.find((r) => r.id === id)
+      if (item) {
+        state.editingReviewer = { ...item }
+        state.modal = 'editReviewer'
+        renderApp()
+      }
+    })
+  })
+
+  // Reviewers: Delete Action
+  document.querySelectorAll<HTMLButtonElement>('.btn-rev-delete').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const index = reviewersData.findIndex((r) => r.id === id)
+      if (index !== -1) {
+        const item = reviewersData[index]
+        if (confirm(`Apakah Anda yakin ingin menghapus reviewer "${item.name}" (${item.id})?`)) {
+          reviewersData.splice(index, 1)
+          renderApp()
+          showAdminToast(`Reviewer ${item.name} berhasil dihapus.`)
+        }
+      }
+    })
+  })
+
+  // Submit Edit Reviewer Form
+  document.getElementById('form-edit-reviewer')?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (!state.editingReviewer) return
+    const id = state.editingReviewer.id
+    const name = (document.getElementById('edit-rev-name') as HTMLInputElement)?.value.trim()
+    const expertise = (document.getElementById('edit-rev-expertise') as HTMLInputElement)?.value.trim()
+    const count = parseInt((document.getElementById('edit-rev-count') as HTMLInputElement)?.value || '0', 10)
+    const status = (document.getElementById('edit-rev-status') as HTMLSelectElement)?.value as ReviewerItem['status']
+
+    const item = reviewersData.find((r) => r.id === id)
+    if (item) {
+      item.name = name
+      item.expertise = expertise
+      item.paperCount = count
+      item.status = status
+    }
+    state.modal = null
+    state.editingReviewer = null
+    renderApp()
+    showAdminToast(`Data reviewer ${name} berhasil diperbarui!`)
+  })
+
   // Monitoring filters
   document.getElementById('select-monitoring-reviewer')?.addEventListener('change', (e) => {
     state.monitoringReviewerFilter = (e.target as HTMLSelectElement).value
@@ -1103,20 +1504,92 @@ function attachDashboardEvents(): void {
     showAdminToast('Pengingat email telah berhasil dikirimkan ke seluruh reviewer terkait!')
   })
 
+  // Sessions: Tabs switcher
+  document.querySelectorAll<HTMLButtonElement>('.sessions-tab-item').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      const tab = tabBtn.getAttribute('data-session-tab') as 'sessions' | 'jadwal' | 'proceedings'
+      if (tab) {
+        state.sessionsSubTab = tab
+        renderApp()
+      }
+    })
+  })
+
+  // Sessions: Add session button
+  document.getElementById('btn-add-session')?.addEventListener('click', () => {
+    state.modal = 'tambahSesi'
+    renderApp()
+  })
+
+  // Submit Add Session Form
+  document.getElementById('form-tambah-sesi')?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const name = (document.getElementById('add-session-name') as HTMLInputElement)?.value.trim()
+    const time = (document.getElementById('add-session-time') as HTMLInputElement)?.value.trim()
+    const location = (document.getElementById('add-session-location') as HTMLInputElement)?.value.trim()
+    const papers = parseInt((document.getElementById('add-session-papers') as HTMLInputElement)?.value || '5', 10)
+
+    if (name) {
+      const nextId = 'S-0' + (sessionsData.length + 1)
+      sessionsData.push({
+        id: nextId,
+        name,
+        time: time || '14 Nov • 09:00',
+        location: location || 'Ruang A',
+        paperCount: papers,
+      })
+      state.modal = null
+      renderApp()
+      showAdminToast(`Sesi "${name}" berhasil ditambahkan!`)
+    }
+  })
+
+  // Settings: Submit Admin Profile & Password Form
+  document.getElementById('form-admin-settings')?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const name = (document.getElementById('admin-set-name') as HTMLInputElement)?.value.trim()
+    const email = (document.getElementById('admin-set-email') as HTMLInputElement)?.value.trim()
+    const newPass = (document.getElementById('admin-set-new-password') as HTMLInputElement)?.value
+    const confirmPass = (document.getElementById('admin-set-confirm-password') as HTMLInputElement)?.value
+
+    if (newPass && newPass !== confirmPass) {
+      alert('Konfirmasi kata sandi baru tidak cocok!')
+      return
+    }
+
+    if (name) adminProfile.name = name
+    if (email) {
+      adminProfile.email = email
+      ADMIN_EMAIL = email
+    }
+    if (newPass) {
+      ADMIN_PASSWORD = newPass
+    }
+
+    renderApp()
+    showAdminToast('Pengaturan akun administrator berhasil disimpan!')
+  })
+
   // Close modals
   document.getElementById('btn-close-modal')?.addEventListener('click', () => {
     state.modal = null
+    state.editingSubmission = null
+    state.editingReviewer = null
     renderApp()
   })
 
   document.getElementById('btn-cancel-modal')?.addEventListener('click', () => {
     state.modal = null
+    state.editingSubmission = null
+    state.editingReviewer = null
     renderApp()
   })
 
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) {
       state.modal = null
+      state.editingSubmission = null
+      state.editingReviewer = null
       renderApp()
     }
   })

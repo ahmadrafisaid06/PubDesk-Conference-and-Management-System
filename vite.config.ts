@@ -2,6 +2,10 @@ import { defineConfig } from 'vite'
 import { resolve } from 'path'
 
 export default defineConfig({
+  // ⚡ MENAMBAHKAN PENGATURAN IZIN AKSES NGROK DI SINI
+  server: {
+    allowedHosts: ['stung-armless-helium.ngrok-free.dev', 'all']
+  },
   build: {
     rollupOptions: {
       input: {
