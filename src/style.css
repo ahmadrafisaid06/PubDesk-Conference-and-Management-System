@@ -53,14 +53,50 @@
 /* =========================================
    RESET
    ========================================= */
-*, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; }
-h1, h2, h3, h4, h5, h6 { margin: 0; font-weight: 600; }
-p { margin: 0; }
-a { text-decoration: none; color: inherit; }
-ul { list-style: none; margin: 0; padding: 0; }
-button { cursor: pointer; font-family: inherit; }
-img { display: block; max-width: 100%; }
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  font-weight: 600;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+button {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
 
 /* =========================================
    APP WRAPPER
@@ -300,9 +336,11 @@ img { display: block; max-width: 100%; }
     grid-template-columns: 1fr;
     gap: 32px;
   }
+
   .home-hero-title {
     font-size: 32px;
   }
+
   .home-hero-image-box {
     height: 200px;
   }
@@ -1029,8 +1067,15 @@ img { display: block; max-width: 100%; }
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* =========================================
@@ -1060,13 +1105,33 @@ img { display: block; max-width: 100%; }
   color: var(--accent);
 }
 
-.text-sm { font-size: 13px; }
-.text-xs { font-size: 11px; }
-.text-muted { color: var(--text-secondary); }
-.font-semibold { font-weight: 600; }
-.mt-4 { margin-top: 4px; }
-.mt-8 { margin-top: 8px; }
-.mt-12 { margin-top: 12px; }
+.text-sm {
+  font-size: 13px;
+}
+
+.text-xs {
+  font-size: 11px;
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+.font-semibold {
+  font-weight: 600;
+}
+
+.mt-4 {
+  margin-top: 4px;
+}
+
+.mt-8 {
+  margin-top: 8px;
+}
+
+.mt-12 {
+  margin-top: 12px;
+}
 
 /* =========================================
    AUTH PAGES (LOGIN & REGISTER)
@@ -1268,13 +1333,15 @@ img { display: block; max-width: 100%; }
   color: #64748b;
 }
 
-.auth-footer a, .auth-footer span {
+.auth-footer a,
+.auth-footer span {
   color: #334155;
   font-weight: 600;
   cursor: pointer;
 }
 
-.auth-footer a:hover, .auth-footer span:hover {
+.auth-footer a:hover,
+.auth-footer span:hover {
   text-decoration: underline;
 }
 
@@ -1836,6 +1903,7 @@ img { display: block; max-width: 100%; }
     transform: translateY(20px);
     opacity: 0;
   }
+
   to {
     transform: translateY(0);
     opacity: 1;
@@ -1847,6 +1915,7 @@ img { display: block; max-width: 100%; }
   .dash-stats-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+
   .dash-grid-2col {
     grid-template-columns: 1fr;
   }
@@ -1856,10 +1925,13 @@ img { display: block; max-width: 100%; }
   .dash-sidebar {
     display: none;
   }
-  .dash-topbar, .dash-body {
+
+  .dash-topbar,
+  .dash-body {
     padding-left: 20px;
     padding-right: 20px;
   }
+
   .dash-stats-grid {
     grid-template-columns: 1fr;
   }
@@ -2339,10 +2411,154 @@ img { display: block; max-width: 100%; }
   .author-form-grid-2 {
     grid-template-columns: 1fr;
   }
+
   .author-review-columns,
   .author-final-columns {
     grid-template-columns: 1fr;
   }
 }
 
+/* =========================================
+   PUBLIC: STATUS, JADWAL & PROSIDING
+   ========================================= */
+.conf-status-chip {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  margin-top: 8px;
+}
 
+.conf-status-chip.open {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.conf-status-chip.closed {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.reg-closed-banner {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-top: 12px;
+  line-height: 1.5;
+}
+
+.public-section-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+}
+
+.public-info-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+
+.public-info-card h4 {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1e293b;
+  margin-bottom: 6px;
+}
+
+.public-info-meta {
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 1.6;
+}
+
+.badge-published {
+  background-color: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.badge-revised {
+  background-color: #e0f2fe;
+  color: #0369a1;
+}
+
+.badge-camera-ready {
+  background-color: #ede9fe;
+  color: #6d28d9;
+}
+
+.auth-error-box,
+.author-form-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  line-height: 1.45;
+}
+
+.author-success-banner {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-size: 13px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  margin-bottom: 16px;
+  line-height: 1.5;
+}
+
+.review-score-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.review-score-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.review-score-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.review-score-pill {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+.review-score-pill span {
+  display: block;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.review-score-pill strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+
+@media (max-width: 768px) {
+  .public-section-grid {
+    grid-template-columns: 1fr;
+  }
+}

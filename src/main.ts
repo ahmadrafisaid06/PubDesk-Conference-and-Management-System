@@ -18,13 +18,45 @@ interface Conference {
   fees: { category: string; earlyBird: string; regular: string; onSite: string }[]
   deadlines: { label: string; date: string; status: 'urgent' | 'soon' | 'normal' }[]
   timeline: { label: string; date: string; status: 'done' | 'active' | 'upcoming' }[]
+  registrationOpen: boolean
+  cfpSummary: string
+  cfpRequirements: string[]
+  registrationTerms: string[]
 }
 
 interface User {
   name: string
   email: string
+  institution?: string
   password?: string
   role: 'author' | 'reviewer' | 'admin'
+}
+
+type PaperStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Revision Required'
+  | 'Revised'
+  | 'Accepted'
+  | 'Rejected'
+  | 'Camera Ready'
+  | 'Published'
+
+interface ReviewerNote {
+  reviewer: string
+  note: string
+  originalitas?: number
+  metodologi?: number
+  kejelasan?: number
+  rekomendasi?: 'Accept' | 'Minor Revision' | 'Major Revision' | 'Reject'
+}
+
+interface DecisionHistoryEntry {
+  round: number
+  date: string
+  status: PaperStatus
+  notes?: string
+  revisionDeadline?: string
 }
 
 interface Submission {
@@ -32,22 +64,54 @@ interface Submission {
   paperId: string
   title: string
   authors: string
+  authorEmail?: string
   affiliation: string
   category: string
   conference: string
-  status: 'Under Review' | 'Accepted' | 'Revision' | 'Submitted' | 'Rejected'
+  status: PaperStatus
   submittedAt: string
   abstract?: string
   keywords?: string
   manuscriptFile?: string
-  reviewerNotes?: { reviewer: string; note: string }[]
+  reviewerNotes?: ReviewerNote[]
   revisionDeadline?: string
+  revisionFile?: string
+  revisionNotes?: string
+  revisionSubmittedAt?: string
+  finalFile?: string
+  finalSubmittedAt?: string
+  decisionNotes?: string
+  decisionHistory?: DecisionHistoryEntry[]
   publicationInfo?: {
     proceedings: string
     isbn: string
     doi: string
     deadline: string
   }
+}
+
+interface AuthorNotification {
+  id: string
+  userEmail?: string
+  title: string
+  message: string
+  time: string
+  read: boolean
+}
+
+interface SeminarRegistration {
+  id: string
+  conferenceId: string
+  conferenceShortName: string
+  userEmail: string
+  userName: string
+  institution: string
+  category: string
+  participationType: string
+  phone: string
+  feeAmount: string
+  registeredAt: string
+  status: 'Terdaftar' | 'Menunggu Verifikasi' | 'Dibatalkan'
 }
 
 interface ActivityItem {
@@ -60,9 +124,45 @@ interface ActivityItem {
 // DATABASE & INITIAL STATE
 // ─────────────────────────────────────────
 const usersDB: User[] = [
-  { name: 'Rina Ahmad', email: 'rina@email.com', password: 'password123', role: 'author' },
-  { name: 'Dr. Budi Santoso', email: 'budi.santoso@univ.ac.id', password: 'password123', role: 'reviewer' },
-  { name: 'Admin PubDesk', email: 'admin@pubdesk.org', password: 'password123', role: 'admin' },
+  { name: 'Rina Ahmad', email: 'rina@email.com', institution: 'Universitas Indonesia', password: 'password123', role: 'author' },
+  { name: 'Dr. Budi Santoso', email: 'budi.santoso@univ.ac.id', institution: 'Institut Teknologi Sepuluh Nopember', password: 'password123', role: 'reviewer' },
+  { name: 'Admin PubDesk', email: 'admin@pubdesk.org', institution: 'Sekretariat PubDesk', password: 'password123', role: 'admin' },
+]
+
+const registrationsDB: SeminarRegistration[] = [
+  {
+    id: 'REG-001',
+    conferenceId: 'icti2026',
+    conferenceShortName: 'ICTI 2026',
+    userEmail: 'rina@email.com',
+    userName: 'Rina Ahmad',
+    institution: 'Universitas Indonesia',
+    category: 'Akademisi',
+    participationType: 'Presenter',
+    phone: '081234567890',
+    feeAmount: 'Rp 1.200.000',
+    registeredAt: '10 Okt 2026',
+    status: 'Terdaftar',
+  },
+]
+
+const authorNotificationsDB: AuthorNotification[] = [
+  {
+    id: 'an1',
+    userEmail: 'rina@email.com',
+    title: 'Keputusan Review PD-1031: Revision Required',
+    message: 'Dua reviewer telah menyelesaikan penilaian. Mohon unggah dokumen revisi sebelum 30 Okt 2026.',
+    time: 'Kemarin, 15:30',
+    read: false,
+  },
+  {
+    id: 'an2',
+    userEmail: 'rina@email.com',
+    title: 'Selamat! Paper PD-1038 Diterima (Accepted)',
+    message: 'Makalah Anda diterima pada ICTI 2026. Silakan unggah dokumen Camera Ready Paper.',
+    time: '29 Okt 2026',
+    read: false,
+  },
 ]
 
 const submissionsDB: Submission[] = [
@@ -71,6 +171,7 @@ const submissionsDB: Submission[] = [
     paperId: 'PD-1042',
     title: 'AI untuk Deteksi Dini Penyakit',
     authors: 'Rina Ahmad, Dimas Putra',
+    authorEmail: 'rina@email.com',
     affiliation: 'Universitas Indonesia',
     category: 'Artificial Intelligence',
     conference: 'ICTI 2026',
@@ -102,6 +203,7 @@ const submissionsDB: Submission[] = [
     paperId: 'PD-1038',
     title: 'Sistem Informasi Desa Cerdas Berbasis Cloud',
     authors: 'Rina Ahmad, Dimas Putra',
+    authorEmail: 'rina@email.com',
     affiliation: 'Universitas Indonesia',
     category: 'Information Systems',
     conference: 'ICTI 2026',
@@ -122,21 +224,30 @@ const submissionsDB: Submission[] = [
     paperId: 'PD-1031',
     title: 'Keamanan Data pada IoT',
     authors: 'Rina Ahmad, Dimas Putra',
+    authorEmail: 'rina@email.com',
     affiliation: 'Universitas Indonesia',
     category: 'Cyber Security',
     conference: 'ICTI 2026',
-    status: 'Revision',
+    status: 'Revision Required',
     submittedAt: '16 Okt 2026',
     abstract: 'Analisis protokol enkripsi ringan untuk perlindungan privasi dan keamanan data pada perangkat IoT berdaya rendah.',
     keywords: 'iot security, encryption',
     manuscriptFile: 'manuscript_PD1031.pdf',
     reviewerNotes: [
       {
-        reviewer: 'Catatan reviewer',
+        reviewer: 'Reviewer 1',
+        originalitas: 4,
+        metodologi: 4,
+        kejelasan: 3,
+        rekomendasi: 'Minor Revision',
         note: 'Metodologi sudah relevan, namun penulis perlu memperjelas sumber dataset, menambahkan evaluasi pembanding, dan memperbaiki format sitasi.'
       },
       {
         reviewer: 'Reviewer 2',
+        originalitas: 4,
+        metodologi: 3,
+        kejelasan: 4,
+        rekomendasi: 'Major Revision',
         note: 'Hasil eksperimen menjanjikan. Mohon sertakan pembahasan keterbatasan model dan validasi eksternal.'
       }
     ],
@@ -153,6 +264,7 @@ const submissionsDB: Submission[] = [
     paperId: 'PD-1026',
     title: 'Model Pembelajaran Adaptif Berbasis AI',
     authors: 'Rina Ahmad, Dimas Putra',
+    authorEmail: 'rina@email.com',
     affiliation: 'Universitas Indonesia',
     category: 'Artificial Intelligence',
     conference: 'ICTI 2026',
@@ -215,6 +327,20 @@ const conferences: Conference[] = [
       { label: 'Review', date: '1 Nov 2026', status: 'upcoming' },
       { label: 'Konferensi', date: '12 Nov 2026', status: 'upcoming' },
     ],
+    registrationOpen: true,
+    cfpSummary:
+      'ICTI 2026 mengundang peneliti, akademisi, dan praktisi industri untuk mengirimkan makalah penelitian orisinal yang belum pernah dipublikasikan maupun sedang direview di konferensi atau jurnal lain.',
+    cfpRequirements: [
+      'Makalah ditulis dalam Bahasa Indonesia atau Bahasa Inggris sepanjang 6–8 halaman sesuai template resmi.',
+      'Format dokumen unggahan wajib PDF dengan ukuran maksimal 10 MB.',
+      'Seluruh makalah melewati proses double-blind peer review.',
+      'Makalah yang diterima wajib mengunggah versi Camera Ready untuk diterbitkan dalam prosiding ber-ISBN.',
+    ],
+    registrationTerms: [
+      'Setiap makalah yang diterima wajib memiliki minimal 1 penulis terdaftar sebagai Presenter.',
+      'Biaya registrasi mencakup akses seluruh sesi paralel, e-sertifikat, dan prosiding digital.',
+      'Harga belum termasuk PPN 11%. Pembatalan setelah batas camera-ready tidak dapat dilakukan pengembalian dana.',
+    ],
   },
   {
     id: 'icsd2026',
@@ -253,6 +379,18 @@ const conferences: Conference[] = [
       { label: 'Batas Submit', date: '5 Nov 2026', status: 'active' },
       { label: 'Review', date: '20 Nov 2026', status: 'upcoming' },
       { label: 'Konferensi', date: '4 Des 2026', status: 'upcoming' },
+    ],
+    registrationOpen: true,
+    cfpSummary:
+      'ICSD 2026 membuka Call for Paper untuk studi kasus industri, penelitian empiris, serta inovasi metode rekayasa perangkat lunak modern.',
+    cfpRequirements: [
+      'Panjang naskah 5–8 halaman format PDF (maksimal 10 MB).',
+      'Menyertakan abstrak maksimal 250 kata dan 3–5 kata kunci.',
+      'Naskah harus bebas dari plagiarisme (maksimal similarity index 20%).',
+    ],
+    registrationTerms: [
+      'Peserta mahasiswa wajib melampirkan kartu tanda mahasiswa aktif saat verifikasi.',
+      'Satu registrasi Presenter berlaku untuk maksimal 1 makalah.',
     ],
   },
   {
@@ -293,6 +431,17 @@ const conferences: Conference[] = [
       { label: 'Review', date: '15 Des 2026', status: 'upcoming' },
       { label: 'Konferensi', date: '7 Jan 2027', status: 'upcoming' },
     ],
+    registrationOpen: true,
+    cfpSummary:
+      'SNTI 2027 mengundang mahasiswa, dosen, dan praktisi TI di Indonesia untuk mempublikasikan hasil riset terapan tingkat nasional.',
+    cfpRequirements: [
+      'Makalah ditulis dalam Bahasa Indonesia yang baik dan benar (4–6 halaman PDF).',
+      'Wajib menggunakan template prosiding SNTI 2027.',
+    ],
+    registrationTerms: [
+      'Peserta terdaftar akan memperoleh e-sertifikat dan akses prosiding SNTI.',
+      'Kuota peserta luring terbatas sesuai kapasitas ruangan.',
+    ],
   },
   {
     id: 'icai2027',
@@ -332,8 +481,96 @@ const conferences: Conference[] = [
       { label: 'Review', date: '15 Des 2026', status: 'upcoming' },
       { label: 'Konferensi', date: '7 Feb 2027', status: 'upcoming' },
     ],
+    registrationOpen: false,
+    cfpSummary:
+      'ICAI 2027 memfokuskan publikasi pada riset kecerdasan buatan mutakhir, AI generatif, dan implementasi AI yang bertanggung jawab.',
+    cfpRequirements: [
+      'Naskah lengkap berbahasa Inggris, format PDF maksimal 10 MB.',
+      'Menyertakan deklarasi etika penelitian apabila menggunakan data sensitif.',
+    ],
+    registrationTerms: [
+      'Pendaftaran gelombang saat ini telah ditutup oleh panitia.',
+    ],
   },
 ]
+
+const publicSessionsDB: {
+  id: string
+  conferenceId: string
+  conference: string
+  name: string
+  time: string
+  location: string
+  chair?: string
+  paperIds?: string[]
+  paperTitles?: string[]
+  paperCount: number
+}[] = [
+  { id: 'S-01', conferenceId: 'icti2026', conference: 'ICTI 2026', name: 'AI & Data Science', time: '12 Nov • 09:00', location: 'Ruang A', chair: 'Dr. Budi Santoso', paperIds: [], paperTitles: [], paperCount: 0 },
+  {
+    id: 'S-02',
+    conferenceId: 'icti2026',
+    conference: 'ICTI 2026',
+    name: 'Information Systems',
+    time: '12 Nov • 13:00',
+    location: 'Ruang B',
+    chair: 'Dr. Maya Lestari',
+    paperIds: ['PD-1038', 'PD-1009'],
+    paperTitles: ['PD-1038 — Sistem Informasi Desa Cerdas Berbasis Cloud', 'PD-1009 — Analitik Pembelajaran Berbasis Rekam Jejak Digital Siswa'],
+    paperCount: 2,
+  },
+  { id: 'S-03', conferenceId: 'icti2026', conference: 'ICTI 2026', name: 'Cyber Security', time: '13 Nov • 09:00', location: 'Ruang C', chair: 'Dr. Arif Nugroho', paperIds: [], paperTitles: [], paperCount: 0 },
+  { id: 'S-04', conferenceId: 'icti2026', conference: 'ICTI 2026', name: 'Digital Innovation', time: '13 Nov • 13:00', location: 'Ruang A', chair: 'Dr. Maya Lestari', paperIds: [], paperTitles: [], paperCount: 0 },
+]
+
+const publishedPapersDB = [
+  {
+    paperId: 'PD-1009',
+    title: 'Analitik Pembelajaran Berbasis Rekam Jejak Digital Siswa',
+    authors: 'Nadia Putri, Bagus Pratama',
+    affiliation: 'Universitas Airlangga',
+    proceedings: 'Prosiding ICTI 2026 • Vol. 1',
+    doi: '10.1109/ICTI.2026.1009',
+    pages: '25–32',
+    status: 'Published',
+  },
+  {
+    paperId: 'PD-1014',
+    title: 'Optimasi Jaringan 5G untuk Komunikasi Kendaraan Otonom',
+    authors: 'Rina Ahmad, Hendra Kusuma',
+    affiliation: 'Universitas Indonesia',
+    proceedings: 'Prosiding ICTI 2026 • Vol. 1',
+    doi: '10.1109/ICTI.2026.1014',
+    pages: '17–24',
+    status: 'Published',
+  },
+]
+
+function getPublicSessions() {
+  try {
+    const raw = localStorage.getItem('pubdesk_admin_sessions_v1')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    }
+  } catch {
+    // fallback to default
+  }
+  return publicSessionsDB
+}
+
+function getPublishedPapers() {
+  try {
+    const raw = localStorage.getItem('pubdesk_admin_published_v1')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed
+    }
+  } catch {
+    // fallback to default
+  }
+  return publishedPapersDB
+}
 
 // ─────────────────────────────────────────
 // SVG ICONS
@@ -418,7 +655,7 @@ const icons = {
 // APP STATE
 // ─────────────────────────────────────────
 type PageType = 'home' | 'detail' | 'login' | 'register' | 'dashboard'
-type AuthorView = 'dashboard' | 'my-submissions' | 'submit-paper' | 'review-detail' | 'final-paper'
+type AuthorView = 'dashboard' | 'registrations' | 'my-submissions' | 'submit-paper' | 'review-detail' | 'final-paper'
 
 let currentUser: User | null = null
 let currentPage: PageType = 'home'
@@ -427,8 +664,227 @@ let selectedPaperId: string = 'PD-1042'
 let submissionsSearchQuery: string = ''
 let submissionsStatusFilter: string = 'all'
 let currentConf: Conference = conferences[0]
-let activeModal: 'profile' | 'about' | null = null
-let postLoginRedirect: AuthorView | null = null
+let activeModal: 'profile' | 'about' | 'register-seminar' | 'notifications' | 'loa' | null = null
+let postLoginRedirect: AuthorView | 'register-seminar' | null = null
+let authErrorMessage: string = ''
+let submitPaperError: string = ''
+let revisionError: string = ''
+let finalPaperError: string = ''
+let selectedManuscriptFile: File | null = null
+let selectedRevisionFile: File | null = null
+let selectedFinalFile: File | null = null
+let coAuthorsDraft: { name: string; affiliation: string }[] = []
+
+function renderCoAuthorBoxHtml(idx: number, item: { name: string; affiliation: string }): string {
+  return `
+    <div class="coauthor-box" data-idx="${idx}" style="border:1px solid #e2e8f0; background:#f8fafc; border-radius:10px; padding:14px 16px; margin-top:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <span style="font-size:12.5px; font-weight:700; color:#334155;">Penulis Tambahan #${idx + 2}</span>
+        <button type="button" class="btn-remove-coauthor author-btn-outline" data-idx="${idx}" style="padding:3px 10px; font-size:11.5px; color:#dc2626; border-color:#fecaca;">Hapus</button>
+      </div>
+      <div class="author-form-grid-2" style="margin-bottom:0;">
+        <div class="author-form-group" style="margin-bottom:0;">
+          <label class="author-form-label">Nama penulis tambahan</label>
+          <input type="text" class="author-form-control input-coauthor-name" value="${item.name.replace(/"/g, '&quot;')}" placeholder="Masukkan nama penulis tambahan" required />
+        </div>
+        <div class="author-form-group" style="margin-bottom:0;">
+          <label class="author-form-label">Afiliasi / Institusi</label>
+          <input type="text" class="author-form-control input-coauthor-affiliation" value="${item.affiliation.replace(/"/g, '&quot;')}" placeholder="Masukkan afiliasi penulis" required />
+        </div>
+      </div>
+    </div>`
+}
+
+function getUserSubmissions(): Submission[] {
+  if (!currentUser) return submissionsDB
+  const email = currentUser.email.toLowerCase()
+  return submissionsDB.filter(
+    (s) => !s.authorEmail || s.authorEmail.toLowerCase() === email
+  )
+}
+
+function getUserNotifications(): AuthorNotification[] {
+  const email = (currentUser?.email || 'rina@email.com').toLowerCase()
+  let merged = [...authorNotificationsDB]
+  try {
+    const raw = localStorage.getItem('pubdesk_admin_author_notifs_v1')
+    if (raw) {
+      const fromAdmin = JSON.parse(raw) as AuthorNotification[]
+      if (Array.isArray(fromAdmin)) {
+        fromAdmin.forEach((n) => {
+          if (!merged.some((m) => m.id === n.id)) merged.unshift(n)
+        })
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return merged.filter((n) => !n.userEmail || n.userEmail.toLowerCase() === email)
+}
+
+function syncAuthorDataToStorage() {
+  try {
+    localStorage.setItem('pubdesk_author_submissions_v1', JSON.stringify(submissionsDB))
+    localStorage.setItem('pubdesk_author_registrations_v1', JSON.stringify(registrationsDB))
+  } catch {
+    // ignore
+  }
+}
+
+function applyExternalAdminSync() {
+  try {
+    const rawConfs = localStorage.getItem('pubdesk_admin_conferences_v1')
+    if (rawConfs) {
+      const adminConfs = JSON.parse(rawConfs) as Array<{
+        id: string
+        shortName: string
+        title: string
+        tagline?: string
+        location: string
+        dates: string
+        dateRange?: string
+        deadline: string
+        announcementDate?: string
+        cameraReadyDate?: string
+        conferenceStartDate?: string
+        description: string
+        topics?: string[]
+        cfpSummary?: string
+        cfpRequirements?: string[]
+        registrationTerms: string[]
+        fees?: { category: string; earlyBird: string; regular: string; onSite: string }[]
+        timeline?: { label: string; date: string; status: 'done' | 'active' | 'upcoming' }[]
+        registrationOpen: boolean
+      }>
+      if (Array.isArray(adminConfs)) {
+        adminConfs.forEach((ac) => {
+          const existing = conferences.find((c) => c.id === ac.id)
+          if (existing) {
+            existing.shortName = ac.shortName
+            existing.title = ac.title
+            if (ac.tagline) existing.tagline = ac.tagline
+            existing.location = ac.location
+            existing.dates = ac.dates
+            if (ac.dateRange) existing.dateRange = ac.dateRange
+            existing.description = ac.description
+            existing.registrationOpen = ac.registrationOpen
+            if (ac.topics?.length) existing.topics = ac.topics
+            if (ac.cfpSummary) existing.cfpSummary = ac.cfpSummary
+            if (ac.cfpRequirements?.length) existing.cfpRequirements = ac.cfpRequirements
+            if (ac.registrationTerms?.length) existing.registrationTerms = ac.registrationTerms
+            if (ac.fees?.length) existing.fees = ac.fees
+            if (ac.timeline?.length) existing.timeline = ac.timeline
+            if (existing.deadlines[0]) existing.deadlines[0].date = ac.deadline
+            if (existing.deadlines[1] && ac.announcementDate) existing.deadlines[1].date = ac.announcementDate
+            if (existing.deadlines[2] && ac.cameraReadyDate) existing.deadlines[2].date = ac.cameraReadyDate
+            if (existing.deadlines[3] && ac.conferenceStartDate) existing.deadlines[3].date = ac.conferenceStartDate
+          } else {
+            conferences.push({
+              id: ac.id,
+              shortName: ac.shortName,
+              title: ac.title,
+              tagline: ac.tagline || 'Advancing research and academic collaboration.',
+              location: ac.location,
+              dates: ac.dates,
+              dateRange: ac.dateRange || `${ac.location.split(' ')[0]} • ${ac.dates}`,
+              colorFrom: '#dbeafe',
+              colorTo: '#eff6ff',
+              description: ac.description,
+              topics: ac.topics?.length ? ac.topics : ['Technology & Innovation'],
+              fees: ac.fees?.length
+                ? ac.fees
+                : [
+                    { category: 'Mahasiswa', earlyBird: 'Rp 450.000', regular: 'Rp 650.000', onSite: 'Rp 800.000' },
+                    { category: 'Akademisi', earlyBird: 'Rp 1.000.000', regular: 'Rp 1.300.000', onSite: 'Rp 1.600.000' },
+                    { category: 'Profesional', earlyBird: 'Rp 1.500.000', regular: 'Rp 1.900.000', onSite: 'Rp 2.200.000' },
+                    { category: 'Pendengar', earlyBird: 'Rp 250.000', regular: 'Rp 350.000', onSite: 'Rp 450.000' },
+                  ],
+              deadlines: [
+                { label: 'Batas submission', date: ac.deadline, status: 'soon' },
+                { label: 'Pengumuman', date: ac.announcementDate || '1 Des 2026', status: 'normal' },
+                { label: 'Camera ready', date: ac.cameraReadyDate || '10 Des 2026', status: 'normal' },
+                { label: 'Konferensi', date: ac.conferenceStartDate || ac.dates, status: 'normal' },
+              ],
+              timeline: ac.timeline?.length
+                ? ac.timeline
+                : [
+                    { label: 'Call for Paper', date: 'Hari ini', status: 'done' },
+                    { label: 'Batas Submit', date: ac.deadline, status: 'active' },
+                    { label: 'Review', date: ac.announcementDate || '1 Des 2026', status: 'upcoming' },
+                    { label: 'Konferensi', date: ac.conferenceStartDate || ac.dates, status: 'upcoming' },
+                  ],
+              registrationOpen: ac.registrationOpen,
+              cfpSummary: ac.cfpSummary || `${ac.shortName} mengundang peneliti dan akademisi untuk mempublikasikan karya ilmiah.`,
+              cfpRequirements: ac.cfpRequirements?.length ? ac.cfpRequirements : ['Format PDF maksimal 10 MB sesuai template resmi.'],
+              registrationTerms: ac.registrationTerms?.length ? ac.registrationTerms : ['Peserta wajib mendaftar sebelum batas waktu.'],
+            })
+          }
+        })
+      }
+    }
+
+    const rawDecs = localStorage.getItem('pubdesk_admin_decisions_v1')
+    if (rawDecs) {
+      const decs = JSON.parse(rawDecs) as Record<
+        string,
+        {
+          status: PaperStatus
+          decisionNotes?: string
+          revisionDeadline?: string
+          decisionHistory?: DecisionHistoryEntry[]
+        }
+      >
+      submissionsDB.forEach((s) => {
+        const d = decs[s.paperId]
+        if (d) {
+          s.status = d.status
+          if (d.decisionNotes) s.decisionNotes = d.decisionNotes
+          if (d.revisionDeadline) s.revisionDeadline = d.revisionDeadline
+          if (Array.isArray(d.decisionHistory)) s.decisionHistory = d.decisionHistory
+        }
+      })
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function validatePdfFile(file: File | null | undefined): string | null {
+  if (!file) {
+    return 'Harap pilih file dokumen PDF terlebih dahulu.'
+  }
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  if (!isPdf) {
+    return 'Format file tidak valid. Hanya dokumen PDF (.pdf) yang diperbolehkan.'
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    return 'Ukuran file melebihi batas maksimal 10 MB.'
+  }
+  return null
+}
+
+function getPaperStatusBadgeClass(status: PaperStatus): string {
+  switch (status) {
+    case 'Submitted':
+      return 'badge-submitted'
+    case 'Under Review':
+      return 'badge-under-review'
+    case 'Revision Required':
+      return 'badge-revision'
+    case 'Revised':
+      return 'badge-revised'
+    case 'Accepted':
+      return 'badge-accepted'
+    case 'Rejected':
+      return 'badge-rejected'
+    case 'Camera Ready':
+      return 'badge-camera-ready'
+    case 'Published':
+      return 'badge-published'
+    default:
+      return 'badge-under-review'
+  }
+}
 
 const appEl = document.querySelector<HTMLDivElement>('#app')!
 
@@ -512,6 +968,9 @@ function renderHomepage(): string {
       <div class="conf-card-body">
         <div class="conf-card-title">${c.shortName}</div>
         <div class="conf-card-meta">${c.dateRange}</div>
+        <span class="conf-status-chip ${c.registrationOpen ? 'open' : 'closed'}">
+          ${c.registrationOpen ? 'Pendaftaran Dibuka' : 'Pendaftaran Ditutup'}
+        </span>
       </div>
     </div>`
     )
@@ -581,6 +1040,65 @@ function renderHomepage(): string {
             <div class="timeline-steps-clean">
               ${timelineHTML}
             </div>
+          </div>
+        </div>
+
+        <!-- JADWAL PRESENTASI -->
+        <div class="content-section" id="sec-jadwal-publik">
+          <div class="section-header">
+            <h2 class="section-title">Jadwal presentasi konferensi</h2>
+          </div>
+          <div class="public-section-grid">
+            ${getPublicSessions()
+              .map(
+                (ses) => {
+                  const titles = Array.isArray(ses.paperTitles) ? ses.paperTitles : []
+                  const count = titles.length > 0 ? titles.length : ses.paperCount ?? 0
+                  return `
+              <div class="public-info-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <span class="tag tag-blue">${ses.conference} • ${ses.id}</span>
+                  <span style="font-size:12px; color:#64748b;">${count} Makalah</span>
+                </div>
+                <h4>${ses.name}</h4>
+                <div class="public-info-meta">
+                  <div>Waktu: <strong>${ses.time}</strong> • Lokasi: ${ses.location}</div>
+                  ${ses.chair ? `<div style="margin-top:4px;">Moderator: <strong>${ses.chair}</strong></div>` : ''}
+                  ${
+                    titles.length > 0
+                      ? `<div style="margin-top:6px; font-size:12px; color:#334155;">${titles.map((t: string) => `<div>• ${t}</div>`).join('')}</div>`
+                      : ''
+                  }
+                </div>
+              </div>`
+                }
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <!-- PUBLIKASI & PROSIDING -->
+        <div class="content-section" id="sec-publikasi-publik">
+          <div class="section-header">
+            <h2 class="section-title">Publikasi &amp; Prosiding</h2>
+          </div>
+          <div class="public-section-grid">
+            ${getPublishedPapers()
+              .map(
+                (pub) => `
+              <div class="public-info-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                  <span class="badge-pill badge-published">${pub.status}</span>
+                  <span style="font-size:12px; color:#64748b;">${pub.proceedings}</span>
+                </div>
+                <h4>${pub.title}</h4>
+                <div class="public-info-meta">
+                  <div>Penulis: <strong>${pub.authors}</strong> (${pub.affiliation})</div>
+                  <div>DOI: ${pub.doi} • Halaman: ${pub.pages}</div>
+                </div>
+              </div>`
+              )
+              .join('')}
           </div>
         </div>
       </div>
@@ -655,6 +1173,11 @@ function renderDetailPage(conf: Conference): string {
                 <span>${conf.shortName}</span>
               </div>
             </div>
+            <div style="margin-bottom:8px;">
+              <span class="conf-status-chip ${conf.registrationOpen ? 'open' : 'closed'}" style="margin-top:0;">
+                ${conf.registrationOpen ? 'Pendaftaran Dibuka' : 'Pendaftaran Ditutup'}
+              </span>
+            </div>
             <h1 class="detail-title">${conf.title}</h1>
             <p class="detail-subtitle">${conf.tagline}</p>
             <div class="detail-meta-row">
@@ -668,9 +1191,18 @@ function renderDetailPage(conf: Conference): string {
               </div>
             </div>
             <div class="detail-actions">
-              <button class="btn btn-primary" id="btn-daftar-detail">Daftar</button>
+              <button class="btn ${conf.registrationOpen ? 'btn-primary' : 'btn-outline'}" id="btn-daftar-detail">
+                ${conf.registrationOpen ? 'Daftar' : 'Pendaftaran Ditutup'}
+              </button>
               <button class="btn btn-outline" id="btn-submit-detail">Submit paper</button>
             </div>
+            ${
+              !conf.registrationOpen
+                ? `<div class="reg-closed-banner">
+                    <strong>Pendaftaran Ditutup:</strong> Pendaftaran peserta untuk ${conf.shortName} saat ini telah ditutup oleh panitia.
+                  </div>`
+                : ''
+            }
           </div>
         </div>
       </div>
@@ -680,8 +1212,10 @@ function renderDetailPage(conf: Conference): string {
         <div class="detail-tabs-inner">
           <button class="detail-tab active" data-tab="overview" id="tab-overview">Overview</button>
           <button class="detail-tab" data-tab="topics" id="tab-topics">Topics</button>
+          <button class="detail-tab" data-tab="cfp" id="tab-cfp">Call for Paper &amp; Ketentuan</button>
           <button class="detail-tab" data-tab="fees" id="tab-fees">Fees</button>
           <button class="detail-tab" data-tab="timeline" id="tab-timeline">Timeline</button>
+          <button class="detail-tab" data-tab="jadwal" id="tab-jadwal">Jadwal Sesi</button>
         </div>
       </div>
 
@@ -741,6 +1275,65 @@ function renderDetailPage(conf: Conference): string {
                 <div class="detail-timeline">${timelineDetailHTML}</div>
               </div>
             </div>
+
+            <!-- CFP & KETENTUAN TAB -->
+            <div class="tab-panel" id="panel-cfp">
+              <div class="detail-card">
+                <h3 class="detail-card-title">Call for Paper (CFP)</h3>
+                <p class="detail-description" style="margin-bottom:14px;">${conf.cfpSummary}</p>
+                <h4 style="font-size:13.5px; font-weight:700; color:#1e293b; margin-bottom:8px;">Ketentuan Penulisan &amp; Pengiriman Makalah:</h4>
+                <ul class="topics-list">${conf.cfpRequirements.map((r) => `<li>${r}</li>`).join('')}</ul>
+              </div>
+              <div class="detail-card">
+                <h3 class="detail-card-title">Ketentuan Pendaftaran Seminar</h3>
+                <ul class="topics-list">${conf.registrationTerms.map((t) => `<li>${t}</li>`).join('')}</ul>
+              </div>
+            </div>
+
+            <!-- JADWAL SESI TAB -->
+            <div class="tab-panel" id="panel-jadwal">
+              <div class="detail-card">
+                <h3 class="detail-card-title">Jadwal Presentasi &amp; Sesi (${conf.shortName})</h3>
+                <table class="fees-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Nama Sesi</th>
+                      <th>Waktu &amp; Lokasi</th>
+                      <th>Moderator</th>
+                      <th>Makalah Terjadwal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${
+                      getPublicSessions().filter((s) => s.conferenceId === conf.id).length > 0
+                        ? getPublicSessions()
+                            .filter((s) => s.conferenceId === conf.id)
+                            .map((s) => {
+                              const titles = Array.isArray(s.paperTitles) ? s.paperTitles : []
+                              const paperDisplay =
+                                titles.length > 0
+                                  ? titles.map((t: string) => `<div style="font-size:12.5px; color:#334155;">• ${t}</div>`).join('')
+                                  : `<span style="color:#64748b;">${s.paperCount ?? 0} makalah</span>`
+                              return `
+                            <tr>
+                              <td style="font-weight:600;">${s.id}</td>
+                              <td>${s.name}</td>
+                              <td>
+                                <div>${s.time}</div>
+                                <div style="font-size:12px; color:#64748b;">${s.location}</div>
+                              </td>
+                              <td>${s.chair || '-'}</td>
+                              <td>${paperDisplay}</td>
+                            </tr>`
+                            })
+                            .join('')
+                        : `<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:20px;">Jadwal sesi presentasi untuk konferensi ini belum tersedia.</td></tr>`
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
 
           <!-- SIDEBAR -->
@@ -782,6 +1375,7 @@ function renderLoginPage(): string {
         <div class="auth-logo-badge">P</div>
         <h2 class="auth-title">Login</h2>
       </div>
+      ${authErrorMessage ? `<div class="auth-error-box">${authErrorMessage}</div>` : ''}
       <form class="auth-form" id="form-login">
         <div class="auth-field">
           <label class="auth-label">Email address</label>
@@ -826,7 +1420,8 @@ function renderRegisterPage(): string {
         <div class="auth-logo-badge">P</div>
         <h2 class="auth-title">Register</h2>
       </div>
-      <form class="auth-form" id="form-register">
+      ${authErrorMessage ? `<div class="auth-error-box">${authErrorMessage}</div>` : ''}
+      <form class="auth-form" id="form-register" novalidate>
         <div class="auth-field">
           <label class="auth-label">Nama lengkap</label>
           <input type="text" class="auth-input" id="reg-name" placeholder="Masukkan nama lengkap" required />
@@ -834,6 +1429,10 @@ function renderRegisterPage(): string {
         <div class="auth-field">
           <label class="auth-label">Email address</label>
           <input type="email" class="auth-input" id="reg-email" placeholder="nama@email.com" required />
+        </div>
+        <div class="auth-field">
+          <label class="auth-label">Institusi / Afiliasi</label>
+          <input type="text" class="auth-input" id="reg-institution" placeholder="Contoh: Universitas Indonesia" required />
         </div>
         <div class="auth-field">
           <label class="auth-label">Password</label>
@@ -858,15 +1457,13 @@ function renderRegisterPage(): string {
 // RENDER: AUTHOR DASHBOARD VIEWS
 // ─────────────────────────────────────────
 function renderDashboardOverview(userName: string): string {
-  const submissionItemsHTML = submissionsDB
-    .map((s) => {
-      let badgeClass = 'badge-under-review'
-      if (s.status === 'Accepted') badgeClass = 'badge-accepted'
-      else if (s.status === 'Revision') badgeClass = 'badge-revision'
-      else if (s.status === 'Submitted') badgeClass = 'badge-submitted'
-      else if (s.status === 'Rejected') badgeClass = 'badge-rejected'
+  const userSubs = getUserSubmissions()
+  const submissionItemsHTML = userSubs.length
+    ? userSubs
+        .map((s) => {
+          const badgeClass = getPaperStatusBadgeClass(s.status)
 
-      return `
+          return `
       <div class="submission-item">
         <div class="submission-info">
           <span class="submission-title">${s.title}</span>
@@ -876,8 +1473,9 @@ function renderDashboardOverview(userName: string): string {
           <span class="badge-pill ${badgeClass}">${s.status}</span>
         </div>
       </div>`
-    })
-    .join('')
+        })
+        .join('')
+    : '<p class="text-sm text-muted" style="padding:10px 0;">Anda belum memiliki submission makalah.</p>'
 
   const activityItemsHTML = activityLogDB
     .map(
@@ -892,10 +1490,10 @@ function renderDashboardOverview(userName: string): string {
     )
     .join('')
 
-  const totalPaper = submissionsDB.length
-  const underReviewCount = submissionsDB.filter((s) => s.status === 'Under Review').length
-  const acceptedCount = submissionsDB.filter((s) => s.status === 'Accepted').length
-  const revisionCount = submissionsDB.filter((s) => s.status === 'Revision').length
+  const totalPaper = userSubs.length
+  const underReviewCount = userSubs.filter((s) => s.status === 'Under Review' || s.status === 'Submitted').length
+  const acceptedCount = userSubs.filter((s) => ['Accepted', 'Camera Ready', 'Published'].includes(s.status)).length
+  const revisionCount = userSubs.filter((s) => s.status === 'Revision Required' || s.status === 'Revised').length
 
   return `
   <!-- WELCOME GREETING -->
@@ -976,13 +1574,111 @@ function renderDashboardOverview(userName: string): string {
 }
 
 // ─────────────────────────────────────────
+// RENDER: REGISTRASI SEMINAR VIEW (AUTHOR)
+// ─────────────────────────────────────────
+function renderAuthorRegistrationsView(): string {
+  const userEmail = (currentUser?.email || 'rina@email.com').toLowerCase()
+  const myRegs = registrationsDB.filter((r) => r.userEmail.toLowerCase() === userEmail)
+
+  const myRegRows = myRegs.length
+    ? myRegs
+        .map(
+          (r) => `
+      <tr class="author-table-row">
+        <td class="author-cell-id">${r.id}</td>
+        <td class="author-cell-title">${r.conferenceShortName}</td>
+        <td>${r.category} (${r.participationType})</td>
+        <td>${r.feeAmount}</td>
+        <td class="author-cell-date">${r.registeredAt}</td>
+        <td>
+          <span class="badge-pill ${r.status === 'Terdaftar' ? 'badge-accepted' : r.status === 'Dibatalkan' ? 'badge-rejected' : 'badge-revision'}">${r.status}</span>
+        </td>
+      </tr>`
+        )
+        .join('')
+    : `<tr><td colspan="6" style="text-align:center; padding:28px; color:#94a3b8;">Anda belum mendaftar pada seminar apa pun.</td></tr>`
+
+  const seminarCards = conferences
+    .map((conf) => {
+      const alreadyReg = myRegs.find((r) => r.conferenceId === conf.id && r.status !== 'Dibatalkan')
+      return `
+      <div class="public-info-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span class="tag tag-blue">${conf.shortName}</span>
+          <span class="conf-status-chip ${conf.registrationOpen ? 'open' : 'closed'}" style="margin-top:0;">
+            ${conf.registrationOpen ? 'Pendaftaran Dibuka' : 'Pendaftaran Ditutup'}
+          </span>
+        </div>
+        <h4>${conf.title}</h4>
+        <div class="public-info-meta" style="margin-bottom:14px;">
+          <div>${conf.dates} • ${conf.location}</div>
+          <div>Batas submission: ${conf.deadlines[0]?.date || '-'}</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${
+            alreadyReg
+              ? `<span class="badge-pill badge-accepted">Sudah Terdaftar (${alreadyReg.id})</span>`
+              : conf.registrationOpen
+              ? `<button class="btn btn-primary btn-sm btn-open-reg-modal" data-conf-id="${conf.id}">Daftar Sekarang</button>`
+              : `<button class="btn btn-outline btn-sm" disabled style="opacity:0.6; cursor:not-allowed;">Pendaftaran Ditutup</button>`
+          }
+        </div>
+      </div>`
+    })
+    .join('')
+
+  return `
+  <div class="author-page-container">
+    <h3 class="author-card-sec-title" style="margin-bottom:12px;">Status Pendaftaran Saya</h3>
+    <div class="author-table-card" style="margin-bottom:28px;">
+      <table class="author-submissions-table">
+        <thead>
+          <tr>
+            <th>ID REG</th>
+            <th>SEMINAR</th>
+            <th>KATEGORI</th>
+            <th>BIAYA</th>
+            <th>TANGGAL</th>
+            <th>STATUS</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${myRegRows}
+        </tbody>
+      </table>
+    </div>
+
+    <h3 class="author-card-sec-title" style="margin-bottom:12px;">Daftar Seminar Tersedia</h3>
+    <div class="public-section-grid">
+      ${seminarCards}
+    </div>
+  </div>`
+}
+
+// ─────────────────────────────────────────
 // RENDER: SUBMIT PAPER VIEW 
 // ─────────────────────────────────────────
 function renderSubmitPaperView(userName: string): string {
+  const userInst = currentUser?.institution || 'Universitas Indonesia'
+  const confOptions = conferences
+    .map(
+      (c) =>
+        `<option value="${c.id}" ${c.id === currentConf.id ? 'selected' : ''}>${c.shortName} — ${c.title}</option>`
+    )
+    .join('')
+
   return `
   <div class="author-page-container">
     <div class="author-form-card">
-      <form id="author-submit-form">
+      ${submitPaperError ? `<div class="author-form-error">${submitPaperError}</div>` : ''}
+      <form id="author-submit-form" novalidate>
+        <div class="author-form-group">
+          <label class="author-form-label" for="submit-paper-conf">Seminar / Konferensi Tujuan</label>
+          <select class="author-form-control author-select" id="submit-paper-conf" required>
+            ${confOptions}
+          </select>
+        </div>
+
         <!-- Row 1: Judul paper & Kategori -->
         <div class="author-form-grid-2">
           <div class="author-form-group">
@@ -1016,26 +1712,34 @@ function renderSubmitPaperView(userName: string): string {
         </div>
 
         <!-- Row 4: Nama penulis & Afiliasi -->
-        <div class="author-form-grid-2">
-          <div class="author-form-group">
-            <label class="author-form-label" for="submit-paper-author">Nama penulis</label>
+        <div class="author-form-grid-2" style="margin-bottom: 10px;">
+          <div class="author-form-group" style="margin-bottom: 0;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label class="author-form-label" for="submit-paper-author">Nama penulis</label>
+              <button type="button" id="btn-add-coauthor" class="author-btn-outline" style="padding:3px 10px; font-size:12px;">+ Add</button>
+            </div>
             <input type="text" class="author-form-control" id="submit-paper-author" value="${userName}" required />
           </div>
-          <div class="author-form-group">
-            <label class="author-form-label" for="submit-paper-affiliation">Afiliasi</label>
-            <input type="text" class="author-form-control" id="submit-paper-affiliation" value="Universitas Indonesia" required />
+          <div class="author-form-group" style="margin-bottom: 0;">
+            <label class="author-form-label" for="submit-paper-affiliation">Afiliasi / Institusi</label>
+            <input type="text" class="author-form-control" id="submit-paper-affiliation" value="${userInst}" required />
           </div>
+        </div>
+        <div id="co-authors-container" style="margin-bottom: 20px;">
+          ${coAuthorsDraft.map((item, idx) => renderCoAuthorBoxHtml(idx, item)).join('')}
         </div>
 
         <!-- Row 5: Unggah manuscript -->
         <div class="author-upload-dropzone" id="dropzone-manuscript-box" role="button" tabindex="0" title="Klik untuk mengunggah manuscript">
-          <input type="file" id="input-manuscript-file" accept=".pdf" style="display:none;" />
+          <input type="file" id="input-manuscript-file" accept=".pdf,application/pdf" style="display:none;" />
           <div class="author-upload-icon-wrap">
             ${icons.cloudUpload}
           </div>
-          <div class="author-upload-maintext">Unggah manuscript</div>
-          <div class="author-upload-subtext">PDF, maksimal 10 MB</div>
-          <div class="author-upload-feedback" id="manuscript-file-display" style="display:none;"></div>
+          <div class="author-upload-maintext">Unggah manuscript (Wajib)</div>
+          <div class="author-upload-subtext">Format PDF (.pdf), maksimal 10 MB</div>
+          <div class="author-upload-feedback" id="manuscript-file-display" style="${selectedManuscriptFile ? 'display:inline-flex;' : 'display:none;'}">
+            ${selectedManuscriptFile ? `File terpilih: ${selectedManuscriptFile.name} (${(selectedManuscriptFile.size / 1024).toFixed(1)} KB)` : ''}
+          </div>
         </div>
 
         <!-- Row 6: Submit Button -->
@@ -1053,7 +1757,8 @@ function renderSubmitPaperView(userName: string): string {
 // RENDER: MY SUBMISSIONS VIEW 
 // ─────────────────────────────────────────
 function renderMySubmissionsView(): string {
-  const filtered = submissionsDB.filter((sub) => {
+  const userSubs = getUserSubmissions()
+  const filtered = userSubs.filter((sub) => {
     const q = submissionsSearchQuery.trim().toLowerCase()
     const matchesSearch = !q || sub.paperId.toLowerCase().includes(q) || sub.title.toLowerCase().includes(q)
     const matchesStatus = submissionsStatusFilter === 'all' || sub.status === submissionsStatusFilter
@@ -1062,17 +1767,13 @@ function renderMySubmissionsView(): string {
 
   const rowsHtml = filtered.length > 0
     ? filtered
-        .map((sub) => {
-          let badgeClass = 'badge-under-review'
-          if (sub.status === 'Accepted') badgeClass = 'badge-accepted'
-          else if (sub.status === 'Revision') badgeClass = 'badge-revision'
-          else if (sub.status === 'Submitted') badgeClass = 'badge-submitted'
-          else if (sub.status === 'Rejected') badgeClass = 'badge-rejected'
+      .map((sub) => {
+        const badgeClass = getPaperStatusBadgeClass(sub.status)
 
-          // Shorten title if long as shown in screenshot (e.g. "AI untuk Deteksi Dini Pe...")
-          const truncatedTitle = sub.title.length > 27 ? sub.title.slice(0, 25) + '...' : sub.title
+        // Shorten title if long as shown in screenshot (e.g. "AI untuk Deteksi Dini Pe...")
+        const truncatedTitle = sub.title.length > 27 ? sub.title.slice(0, 25) + '...' : sub.title
 
-          return `
+        return `
           <tr class="author-table-row">
             <td class="author-cell-id">${sub.paperId}</td>
             <td class="author-cell-title" title="${sub.title}">${truncatedTitle}</td>
@@ -1084,8 +1785,8 @@ function renderMySubmissionsView(): string {
               <button class="author-btn-action-view" data-paper-id="${sub.paperId}">Lihat</button>
             </td>
           </tr>`
-        })
-        .join('')
+      })
+      .join('')
     : `<tr><td colspan="5" style="text-align:center; padding:36px; color:#94a3b8;">Tidak ada submission yang sesuai filter.</td></tr>`
 
   return `
@@ -1104,10 +1805,14 @@ function renderMySubmissionsView(): string {
       <div class="author-filter-dropdown-wrapper">
         <select class="author-filter-dropdown" id="submissions-filter-status">
           <option value="all" ${submissionsStatusFilter === 'all' ? 'selected' : ''}>Semua status</option>
-          <option value="Under Review" ${submissionsStatusFilter === 'Under Review' ? 'selected' : ''}>Under Review</option>
-          <option value="Accepted" ${submissionsStatusFilter === 'Accepted' ? 'selected' : ''}>Accepted</option>
-          <option value="Revision" ${submissionsStatusFilter === 'Revision' ? 'selected' : ''}>Revision</option>
           <option value="Submitted" ${submissionsStatusFilter === 'Submitted' ? 'selected' : ''}>Submitted</option>
+          <option value="Under Review" ${submissionsStatusFilter === 'Under Review' ? 'selected' : ''}>Under Review</option>
+          <option value="Revision Required" ${submissionsStatusFilter === 'Revision Required' ? 'selected' : ''}>Revision Required</option>
+          <option value="Revised" ${submissionsStatusFilter === 'Revised' ? 'selected' : ''}>Revised</option>
+          <option value="Accepted" ${submissionsStatusFilter === 'Accepted' ? 'selected' : ''}>Accepted</option>
+          <option value="Camera Ready" ${submissionsStatusFilter === 'Camera Ready' ? 'selected' : ''}>Camera Ready</option>
+          <option value="Published" ${submissionsStatusFilter === 'Published' ? 'selected' : ''}>Published</option>
+          <option value="Rejected" ${submissionsStatusFilter === 'Rejected' ? 'selected' : ''}>Rejected</option>
         </select>
       </div>
     </div>
@@ -1137,6 +1842,75 @@ function renderMySubmissionsView(): string {
 // ─────────────────────────────────────────
 function renderReviewDetailView(): string {
   const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[0]
+  const badgeClass = getPaperStatusBadgeClass(sub.status)
+
+  const notesHtml = sub.reviewerNotes && sub.reviewerNotes.length > 0
+    ? sub.reviewerNotes
+        .map((n) => {
+          const hasScores = n.originalitas !== undefined || n.metodologi !== undefined || n.kejelasan !== undefined
+          const avg =
+            hasScores
+              ? (((n.originalitas || 0) + (n.metodologi || 0) + (n.kejelasan || 0)) / 3).toFixed(1)
+              : null
+          return `
+          <div class="review-score-card">
+            <div class="review-score-header">
+              <strong style="font-size:13.5px; color:#1e293b;">${n.reviewer}</strong>
+              ${n.rekomendasi ? `<span class="tag tag-blue">Rekomendasi: ${n.rekomendasi}</span>` : ''}
+            </div>
+            ${
+              hasScores
+                ? `<div class="review-score-grid">
+                    <div class="review-score-pill"><span>Originalitas</span><strong>${n.originalitas ?? '-'} / 5</strong></div>
+                    <div class="review-score-pill"><span>Metodologi</span><strong>${n.metodologi ?? '-'} / 5</strong></div>
+                    <div class="review-score-pill"><span>Kejelasan</span><strong>${n.kejelasan ?? '-'} / 5</strong></div>
+                  </div>
+                  <div style="font-size:12px; color:#64748b; margin-bottom:6px;">Rata-rata skor: <strong>${avg} / 5</strong></div>`
+                : ''
+            }
+            <p class="author-card-paragraph" style="margin-bottom:0;">${n.note}</p>
+          </div>`
+        })
+        .join('')
+    : `<div style="padding:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; font-size:13px; color:#64748b;">
+        Belum ada hasil penilaian reviewer untuk makalah ini.
+      </div>`
+
+  const showRevisionForm = sub.status === 'Revision Required' || sub.status === 'Revised'
+  const revisionBlock = showRevisionForm
+    ? `
+      <div class="author-deadline-banner">
+        <span class="author-deadline-title">Batas revisi</span>
+        <span class="author-deadline-val">${sub.revisionDeadline || '30 Okt 2026'}</span>
+      </div>
+
+      ${
+        sub.status === 'Revised'
+          ? `<div class="author-success-banner">
+              Revisi telah dikirim (<strong>${sub.revisionFile || 'revisi.pdf'}</strong>) pada ${sub.revisionSubmittedAt || 'Hari ini'}. Status saat ini: <strong>Revised</strong>.
+            </div>`
+          : ''
+      }
+
+      ${revisionError ? `<div class="author-form-error">${revisionError}</div>` : ''}
+
+      <div class="author-form-group" style="margin-top:14px; margin-bottom:14px;">
+        <label class="author-form-label" for="input-revision-notes">Catatan Revisi / Response to Reviewers (Opsional)</label>
+        <textarea class="author-form-control author-textarea" id="input-revision-notes" rows="3" placeholder="Jelaskan perbaikan yang telah dilakukan...">${sub.revisionNotes || ''}</textarea>
+      </div>
+
+      <div class="author-upload-dropzone" id="dropzone-revision-box" role="button" tabindex="0" style="padding:20px; margin:12px 0 16px;">
+        <input type="file" id="input-revision-file" accept=".pdf,application/pdf" style="display:none;" />
+        <div class="author-upload-maintext" style="font-size:13px;">Pilih File Hasil Revisi (PDF, maks 10 MB)</div>
+        <div class="author-upload-feedback" id="revision-file-display" style="${selectedRevisionFile ? 'display:inline-flex;' : 'display:none;'}">
+          ${selectedRevisionFile ? `File terpilih: ${selectedRevisionFile.name} (${(selectedRevisionFile.size / 1024).toFixed(1)} KB)` : ''}
+        </div>
+      </div>
+
+      <button class="btn-author-dark" id="btn-upload-revisi" style="width:100%;">
+        Kirim Ulang Makalah (Revisi)
+      </button>`
+    : ''
 
   return `
   <div class="author-page-container">
@@ -1152,7 +1926,7 @@ function renderReviewDetailView(): string {
         <h2 class="author-card-main-title">${sub.title}</h2>
         <div class="author-card-subtitle">${sub.authors} • ${sub.affiliation}</div>
         <div style="margin: 10px 0 24px;">
-          <span class="badge-pill badge-revision">Revision required</span>
+          <span class="badge-pill ${badgeClass}">${sub.status}</span>
         </div>
 
         <div class="author-meta-block">
@@ -1160,6 +1934,10 @@ function renderReviewDetailView(): string {
           <div class="author-meta-item">
             <span class="author-meta-key">Paper ID</span>
             <span class="author-meta-value">${sub.paperId}</span>
+          </div>
+          <div class="author-meta-item">
+            <span class="author-meta-key">Seminar</span>
+            <span class="author-meta-value">${sub.conference}</span>
           </div>
           <div class="author-meta-item">
             <span class="author-meta-key">Track</span>
@@ -1180,28 +1958,30 @@ function renderReviewDetailView(): string {
 
       <!-- Right Card -->
       <div class="author-white-card">
-        <h3 class="author-card-sec-title">Catatan reviewer</h3>
-        <p class="author-card-paragraph">
-          Metodologi sudah relevan, namun penulis perlu memperjelas sumber dataset, menambahkan evaluasi pembanding, dan memperbaiki format sitasi.
-        </p>
-
-        <h4 class="author-card-sec-title" style="font-size: 14px; margin-top: 20px;">Reviewer 2</h4>
-        <p class="author-card-paragraph">
-          Hasil eksperimen menjanjikan. Mohon sertakan pembahasan keterbatasan model dan validasi eksternal.
-        </p>
-
-        <!-- Batas revisi banner -->
-        <div class="author-deadline-banner">
-          <span class="author-deadline-title">Batas revisi</span>
-          <span class="author-deadline-val">${sub.revisionDeadline || '30 Okt 2026'}</span>
-        </div>
-
-        <div style="margin-top: 20px;">
-          <input type="file" id="input-revision-file" accept=".pdf" style="display:none;" />
-          <button class="btn-author-dark" id="btn-upload-revisi">
-            Upload revisi
-          </button>
-        </div>
+        <h3 class="author-card-sec-title">Hasil &amp; Catatan Reviewer</h3>
+        ${notesHtml}
+        ${
+          sub.decisionNotes || (sub.decisionHistory && sub.decisionHistory.length > 0)
+            ? `<div style="margin-top:14px; padding:12px 14px; background:#f8fafc; border-left:3px solid #334155; border-radius:6px; font-size:13px;">
+                <div style="font-weight:700; color:#1e293b; margin-bottom:4px;">Keputusan Panitia (${sub.status})</div>
+                ${sub.decisionNotes ? `<div style="color:#475569;">${sub.decisionNotes}</div>` : ''}
+                ${
+                  sub.decisionHistory && sub.decisionHistory.length > 0
+                    ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid #e2e8f0; display:flex; flex-direction:column; gap:4px;">
+                        <div style="font-size:11.5px; font-weight:700; color:#64748b;">Riwayat Keputusan:</div>
+                        ${sub.decisionHistory
+                          .map(
+                            (h) =>
+                              `<div style="font-size:12px; color:#475569;">• Putaran #${h.round} (${h.date}): <strong>${h.status}</strong>${h.revisionDeadline ? ` — Batas revisi: ${h.revisionDeadline}` : ''}</div>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+        ${revisionBlock}
       </div>
     </div>
   </div>`
@@ -1212,6 +1992,8 @@ function renderReviewDetailView(): string {
 // ─────────────────────────────────────────
 function renderFinalPaperView(): string {
   const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[1]
+  const badgeClass = getPaperStatusBadgeClass(sub.status)
+  const isFinalReceived = sub.status === 'Camera Ready' || sub.status === 'Published'
 
   return `
   <div class="author-page-container">
@@ -1225,29 +2007,41 @@ function renderFinalPaperView(): string {
       <!-- Left Card -->
       <div class="author-white-card">
         <div style="margin-bottom: 12px;">
-          <span class="badge-pill badge-accepted">Paper accepted</span>
+          <span class="badge-pill ${badgeClass}">${sub.status}</span>
         </div>
         <h2 class="author-card-main-title">${sub.title}</h2>
         <div class="author-card-subtitle" style="margin-bottom: 24px;">${sub.authors}</div>
 
-        <h3 class="author-card-sec-title" style="margin-bottom: 8px;">Instruksi final paper</h3>
-        <p class="author-card-paragraph" style="color: #475569; margin-bottom: 24px;">
+        ${
+          isFinalReceived
+            ? `<div class="author-success-banner">
+                <strong>File Final Diterima Sistem:</strong> Dokumen Camera Ready (<strong>${sub.finalFile || 'Final_Paper.pdf'}</strong>) telah diterima pada ${sub.finalSubmittedAt || 'Hari ini'}.
+              </div>`
+            : ''
+        }
+
+        <h3 class="author-card-sec-title" style="margin-bottom: 8px;">Instruksi final paper (Camera Ready)</h3>
+        <p class="author-card-paragraph" style="color: #475569; margin-bottom: 16px;">
           Pastikan dokumen mengikuti template konferensi, tidak memiliki komentar aktif, dan memuat biodata singkat seluruh penulis.
         </p>
 
+        ${finalPaperError ? `<div class="author-form-error">${finalPaperError}</div>` : ''}
+
         <!-- Dropzone final paper -->
         <div class="author-upload-dropzone" id="dropzone-final-paper-box" role="button" tabindex="0" style="padding: 30px 20px; margin-bottom: 20px;" title="Klik untuk mengunggah final paper">
-          <input type="file" id="input-final-paper-file" accept=".pdf" style="display:none;" />
+          <input type="file" id="input-final-paper-file" accept=".pdf,application/pdf" style="display:none;" />
           <div class="author-upload-icon-wrap">
             ${icons.cloudUpload}
           </div>
-          <div class="author-upload-maintext">Unggah final paper</div>
-          <div class="author-upload-subtext">PDF, maksimal 10 MB</div>
-          <div class="author-upload-feedback" id="final-paper-file-display" style="display:none;"></div>
+          <div class="author-upload-maintext">Unggah Camera Ready / Final Paper</div>
+          <div class="author-upload-subtext">Format PDF (.pdf), maksimal 10 MB</div>
+          <div class="author-upload-feedback" id="final-paper-file-display" style="${selectedFinalFile ? 'display:inline-flex;' : 'display:none;'}">
+            ${selectedFinalFile ? `File terpilih: ${selectedFinalFile.name} (${(selectedFinalFile.size / 1024).toFixed(1)} KB)` : ''}
+          </div>
         </div>
 
         <button class="btn-author-dark" id="btn-kirim-final-paper">
-          Kirim final paper
+          ${isFinalReceived ? 'Unggah Ulang Final Paper' : 'Kirim final paper'}
         </button>
       </div>
 
@@ -1270,6 +2064,21 @@ function renderFinalPaperView(): string {
           <span class="author-pub-val">${sub.publicationInfo?.doi || 'Segera tersedia'}</span>
         </div>
 
+        ${
+          sub.decisionNotes
+            ? `<div style="margin-top:14px; padding:12px 14px; background:#f8fafc; border-left:3px solid #334155; border-radius:6px; font-size:12.5px;">
+                <div style="font-weight:700; color:#1e293b; margin-bottom:4px;">Catatan Keputusan Panitia</div>
+                <div style="color:#475569;">${sub.decisionNotes}</div>
+              </div>`
+            : ''
+        }
+
+        <div style="margin-top: 20px;">
+          <button class="author-btn-outline" id="btn-author-open-loa" style="width:100%;">
+            Lihat / Cetak Letter of Acceptance (LoA)
+          </button>
+        </div>
+
         <div class="author-pub-group">
           <span class="author-pub-label">Deadline</span>
           <span class="author-pub-val">${sub.publicationInfo?.deadline || '6 Nov 2026'}</span>
@@ -1289,7 +2098,10 @@ function renderDashboardPage(): string {
   let pageTitle = 'Dashboard'
   let pageSubtitle = 'Selamat datang kembali di PubDesk.'
 
-  if (authorCurrentView === 'my-submissions') {
+  if (authorCurrentView === 'registrations') {
+    pageTitle = 'Registrasi Seminar'
+    pageSubtitle = 'Daftar seminar dan pantau status pendaftaran peserta Anda.'
+  } else if (authorCurrentView === 'my-submissions') {
     pageTitle = 'My Submissions'
     pageSubtitle = 'Kelola dan pantau status seluruh paper.'
   } else if (authorCurrentView === 'submit-paper') {
@@ -1305,6 +2117,7 @@ function renderDashboardPage(): string {
 
   // Active states for sidebar
   const isDashActive = authorCurrentView === 'dashboard'
+  const isRegActive = authorCurrentView === 'registrations'
   const isSubmissionsActive =
     authorCurrentView === 'my-submissions' ||
     authorCurrentView === 'review-detail' ||
@@ -1315,6 +2128,8 @@ function renderDashboardPage(): string {
   let bodyContent = ''
   if (authorCurrentView === 'dashboard') {
     bodyContent = renderDashboardOverview(userName)
+  } else if (authorCurrentView === 'registrations') {
+    bodyContent = renderAuthorRegistrationsView()
   } else if (authorCurrentView === 'submit-paper') {
     bodyContent = renderSubmitPaperView(userName)
   } else if (authorCurrentView === 'my-submissions') {
@@ -1336,6 +2151,9 @@ function renderDashboardPage(): string {
       <div class="dash-nav">
         <button class="dash-nav-item ${isDashActive ? 'active' : ''}" id="menu-dash">
           ${icons.dashboard} Dashboard
+        </button>
+        <button class="dash-nav-item ${isRegActive ? 'active' : ''}" id="menu-registrations">
+          ${icons.calendar} Registrasi Seminar
         </button>
         <button class="dash-nav-item ${isSubmissionsActive ? 'active' : ''}" id="menu-submissions">
           ${icons.document} My Submissions
@@ -1374,6 +2192,7 @@ function renderDashboardPage(): string {
         <div class="dash-topbar-actions">
           <button class="dash-icon-btn" id="dash-bell-btn" title="Notifikasi">
             ${icons.bell}
+            ${getUserNotifications().some((n) => !n.read) ? '<span class="dash-icon-badge"></span>' : ''}
           </button>
           <div class="dash-user-avatar-top" title="${userName}">
           </div>
@@ -1434,6 +2253,152 @@ function renderModal(): string {
     </div>`
   }
 
+  if (activeModal === 'register-seminar') {
+    const u = currentUser
+    const conf = currentConf
+    const feeOpts = conf.fees
+      .map(
+        (f) =>
+          `<option value="${f.category}" data-fee="${f.earlyBird}">${f.category} (Early Bird: ${f.earlyBird})</option>`
+      )
+      .join('')
+
+    return `
+    <div class="modal-overlay" id="modal-container">
+      <div class="modal-content" style="max-width:520px;">
+        <div class="modal-header">
+          <h3 class="modal-title">Formulir Pendaftaran Seminar</h3>
+          <button class="modal-close" id="modal-btn-close">&times;</button>
+        </div>
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:16px;">
+          <div style="font-size:12px; color:#64748b;">Seminar Dipilih</div>
+          <div style="font-size:14px; font-weight:700; color:#1e293b;">${conf.shortName} — ${conf.title}</div>
+          <div style="font-size:12px; color:#64748b; margin-top:2px;">${conf.dates} • ${conf.location}</div>
+        </div>
+        <form id="form-seminar-registration">
+          <div class="author-form-group" style="margin-bottom:12px;">
+            <label class="author-form-label">Nama Lengkap</label>
+            <input type="text" id="sem-reg-name" class="author-form-control" value="${u?.name || ''}" required />
+          </div>
+          <div class="author-form-grid-2" style="margin-bottom:12px; gap:12px;">
+            <div class="author-form-group" style="margin-bottom:0;">
+              <label class="author-form-label">Email</label>
+              <input type="email" id="sem-reg-email" class="author-form-control" value="${u?.email || ''}" required />
+            </div>
+            <div class="author-form-group" style="margin-bottom:0;">
+              <label class="author-form-label">Institusi</label>
+              <input type="text" id="sem-reg-inst" class="author-form-control" value="${u?.institution || ''}" placeholder="Asal instansi/universitas" required />
+            </div>
+          </div>
+          <div class="author-form-grid-2" style="margin-bottom:12px; gap:12px;">
+            <div class="author-form-group" style="margin-bottom:0;">
+              <label class="author-form-label">Kategori Peserta</label>
+              <select id="sem-reg-category" class="author-form-control author-select" required>
+                ${feeOpts}
+              </select>
+            </div>
+            <div class="author-form-group" style="margin-bottom:0;">
+              <label class="author-form-label">Peran Partisipasi</label>
+              <select id="sem-reg-type" class="author-form-control author-select" required>
+                <option value="Presenter">Presenter (Pemakalah)</option>
+                <option value="Non-Presenter / Pendengar">Non-Presenter / Pendengar</option>
+              </select>
+            </div>
+          </div>
+          <div class="author-form-group" style="margin-bottom:16px;">
+            <label class="author-form-label">Nomor Telepon / WhatsApp</label>
+            <input type="tel" id="sem-reg-phone" class="author-form-control" placeholder="Contoh: 081234567890" required />
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+            <button type="button" class="btn btn-outline btn-sm" id="modal-btn-cancel">Batal</button>
+            <button type="submit" class="btn btn-primary btn-sm">Kirim Pendaftaran</button>
+          </div>
+        </form>
+      </div>
+    </div>`
+  }
+
+  if (activeModal === 'notifications') {
+    const list = getUserNotifications()
+    const itemsHtml = list.length
+      ? list
+          .map(
+            (n) => `
+        <div style="border:1px solid ${n.read ? '#e2e8f0' : '#bfdbfe'}; background:${n.read ? '#f8fafc' : '#eff6ff'}; border-radius:10px; padding:12px 14px; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <strong style="font-size:13px; color:#0f172a;">${n.title}</strong>
+            <span style="font-size:11px; color:#64748b;">${n.time}</span>
+          </div>
+          <p style="font-size:12.5px; color:#475569; margin:0;">${n.message}</p>
+        </div>`
+          )
+          .join('')
+      : '<p class="text-sm text-muted">Belum ada notifikasi baru.</p>'
+
+    return `
+    <div class="modal-overlay" id="modal-container">
+      <div class="modal-content" style="max-width:480px;">
+        <div class="modal-header">
+          <h3 class="modal-title">Notifikasi Author</h3>
+          <button class="modal-close" id="modal-btn-close">&times;</button>
+        </div>
+        <div>${itemsHtml}</div>
+        <div style="margin-top:16px; display:flex; justify-content:flex-end;">
+          <button class="btn btn-primary btn-sm" id="modal-btn-cancel">Tutup</button>
+        </div>
+      </div>
+    </div>`
+  }
+
+  if (activeModal === 'loa') {
+    const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[0]
+    const confObj = conferences.find((c) => c.shortName === sub.conference)
+    return `
+    <div class="modal-overlay" id="modal-container">
+      <div class="modal-content" style="max-width:640px;">
+        <div class="modal-header">
+          <h3 class="modal-title">Letter of Acceptance (LoA)</h3>
+          <button class="modal-close" id="modal-btn-close">&times;</button>
+        </div>
+        <div style="border:1.5px solid #cbd5e1; border-radius:10px; padding:22px; background:#ffffff; color:#0f172a; line-height:1.65;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:10px; margin-bottom:14px; gap:12px;">
+            <div>
+              <div style="font-size:16px; font-weight:800;">${confObj?.title || sub.conference}</div>
+              <div style="font-size:12px; color:#475569;">${confObj?.dates || '2026'} • ${confObj?.location || 'PubDesk Conference Portal'}</div>
+            </div>
+            <div style="text-align:right; font-size:12px; color:#475569; white-space:nowrap;">
+              <div><strong>No:</strong> LoA/${sub.conference.replace(/\s+/g, '')}/${sub.paperId}</div>
+              <div><strong>Status:</strong> ${sub.status}</div>
+            </div>
+          </div>
+          <div style="text-align:center; font-size:14.5px; font-weight:700; margin-bottom:12px; text-decoration:underline;">
+            LETTER OF ACCEPTANCE
+          </div>
+          <p style="font-size:13px; margin-bottom:12px;">
+            Dengan hormat,<br/>
+            Komite Program <strong>${sub.conference}</strong> menyatakan bahwa makalah berikut telah dinyatakan <strong>DITERIMA (${sub.status})</strong> untuk dipresentasikan serta dipublikasikan dalam <strong>${sub.publicationInfo?.proceedings || `Prosiding ${sub.conference}`}</strong>:
+          </p>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px; margin-bottom:14px; font-size:12.5px;">
+            <div><strong>Paper ID:</strong> ${sub.paperId}</div>
+            <div><strong>Judul:</strong> ${sub.title}</div>
+            <div><strong>Penulis:</strong> ${sub.authors} (${sub.affiliation})</div>
+            <div><strong>Topik / Track:</strong> ${sub.category}</div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; font-size:12.5px;">
+            <div style="text-align:right;">
+              <div>Program Chair / Editorial Board</div>
+              <div style="font-weight:700; margin-top:12px;">${sub.conference} • PubDesk System</div>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px;">
+          <button class="btn btn-secondary btn-sm" id="modal-btn-cancel">Tutup</button>
+          <button class="btn btn-primary btn-sm" id="btn-author-print-loa">Cetak / Simpan PDF</button>
+        </div>
+      </div>
+    </div>`
+  }
+
   if (activeModal === 'about') {
     return `
     <div class="modal-overlay" id="modal-container">
@@ -1481,6 +2446,7 @@ function navigateTo(page: PageType, confId?: string) {
 }
 
 function renderApp() {
+  applyExternalAdminSync()
   let html = ''
 
   if (currentPage === 'home') {
@@ -1579,12 +2545,18 @@ function attachEventListeners() {
 
   // Detail: Action Buttons
   document.getElementById('btn-daftar-detail')?.addEventListener('click', () => {
+    if (!currentConf.registrationOpen) {
+      showToast(`Pendaftaran untuk ${currentConf.shortName} sudah ditutup.`)
+      return
+    }
     if (!currentUser) {
+      postLoginRedirect = 'register-seminar'
       showToast('Silakan login terlebih dahulu untuk mendaftar.')
       navigateTo('login')
-    } else {
-      showToast(`Pendaftaran Anda untuk ${currentConf.shortName} berhasil dicatat!`)
+      return
     }
+    activeModal = 'register-seminar'
+    renderApp()
   })
 
   const openSubmitAction = () => {
@@ -1627,23 +2599,43 @@ function attachEventListeners() {
     const email = (document.getElementById('login-email') as HTMLInputElement)?.value.trim()
     const password = (document.getElementById('login-password') as HTMLInputElement)?.value
 
+    if (!email || !password) {
+      authErrorMessage = 'Email dan password wajib diisi.'
+      renderApp()
+      return
+    }
+
     const matchedUser = usersDB.find((u) => u.email.toLowerCase() === email.toLowerCase())
-    if (matchedUser && matchedUser.password === password) {
-      currentUser = matchedUser
-      if (currentUser.role === 'reviewer') {
-        window.location.href = '/reviewer.html'
-        return
-      }
-      if (currentUser.role === 'admin') {
-        window.location.href = '/admin.html'
-        return
-      }
-    } else {
-      currentUser = { name: email.split('@')[0], email, role: 'author' }
-      usersDB.push(currentUser)
+    if (!matchedUser) {
+      authErrorMessage = 'Email tidak terdaftar. Silakan periksa kembali atau daftar akun baru.'
+      renderApp()
+      return
+    }
+    if (matchedUser.password !== password) {
+      authErrorMessage = 'Password yang Anda masukkan salah.'
+      renderApp()
+      return
+    }
+
+    currentUser = matchedUser
+    authErrorMessage = ''
+    if (currentUser.role === 'reviewer') {
+      window.location.href = '/reviewer.html'
+      return
+    }
+    if (currentUser.role === 'admin') {
+      window.location.href = '/admin.html'
+      return
     }
 
     showToast(`Selamat datang kembali, ${currentUser.name}!`)
+    if (postLoginRedirect === 'register-seminar') {
+      postLoginRedirect = null
+      currentPage = 'detail'
+      activeModal = 'register-seminar'
+      renderApp()
+      return
+    }
     if (postLoginRedirect) {
       authorCurrentView = postLoginRedirect
       postLoginRedirect = null
@@ -1659,19 +2651,47 @@ function attachEventListeners() {
     e.preventDefault()
     const name = (document.getElementById('reg-name') as HTMLInputElement)?.value.trim()
     const email = (document.getElementById('reg-email') as HTMLInputElement)?.value.trim()
+    const institution = (document.getElementById('reg-institution') as HTMLInputElement)?.value.trim()
     const password = (document.getElementById('reg-password') as HTMLInputElement)?.value
     const confirmPass = (document.getElementById('reg-confirm-password') as HTMLInputElement)?.value
 
-    if (password !== confirmPass) {
-      alert('Konfirmasi password tidak cocok!')
+    if (!name || !email || !institution || !password || !confirmPass) {
+      authErrorMessage = 'Semua data registrasi (nama, email, institusi, dan password) wajib dilengkapi.'
+      renderApp()
       return
     }
 
-    const newUser: User = { name, email, password, role: 'author' }
+    if (usersDB.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+      authErrorMessage = 'Email sudah digunakan oleh akun lain. Silakan gunakan email berbeda atau login.'
+      renderApp()
+      return
+    }
+
+    if (password.length < 8) {
+      authErrorMessage = 'Password minimal harus terdiri dari 8 karakter.'
+      renderApp()
+      return
+    }
+
+    if (password !== confirmPass) {
+      authErrorMessage = 'Konfirmasi password tidak cocok!'
+      renderApp()
+      return
+    }
+
+    const newUser: User = { name, email, institution, password, role: 'author' }
     usersDB.push(newUser)
     currentUser = newUser
+    authErrorMessage = ''
 
     showToast(`Registrasi akun berhasil! Selamat datang, ${name}.`)
+    if (postLoginRedirect === 'register-seminar') {
+      postLoginRedirect = null
+      currentPage = 'detail'
+      activeModal = 'register-seminar'
+      renderApp()
+      return
+    }
     if (postLoginRedirect) {
       authorCurrentView = postLoginRedirect
       postLoginRedirect = null
@@ -1681,11 +2701,68 @@ function attachEventListeners() {
     navigateTo('dashboard')
   })
 
+  // Seminar Registration Modal Submit
+  document.getElementById('form-seminar-registration')?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const name = (document.getElementById('sem-reg-name') as HTMLInputElement)?.value.trim()
+    const email = (document.getElementById('sem-reg-email') as HTMLInputElement)?.value.trim()
+    const institution = (document.getElementById('sem-reg-inst') as HTMLInputElement)?.value.trim()
+    const catEl = document.getElementById('sem-reg-category') as HTMLSelectElement | null
+    const category = catEl?.value || 'Akademisi'
+    const feeAmount = catEl?.selectedOptions?.[0]?.getAttribute('data-fee') || 'Rp 1.000.000'
+    const participationType = (document.getElementById('sem-reg-type') as HTMLSelectElement)?.value || 'Presenter'
+    const phone = (document.getElementById('sem-reg-phone') as HTMLInputElement)?.value.trim()
+
+    if (!name || !email || !institution || !phone) {
+      showToast('Lengkapi seluruh data pendaftaran terlebih dahulu.')
+      return
+    }
+
+    const nextNum = String(registrationsDB.length + 1).padStart(3, '0')
+    registrationsDB.unshift({
+      id: `REG-${nextNum}`,
+      conferenceId: currentConf.id,
+      conferenceShortName: currentConf.shortName,
+      userEmail: email,
+      userName: name,
+      institution,
+      category,
+      participationType,
+      phone,
+      feeAmount,
+      registeredAt: 'Hari ini',
+      status: 'Terdaftar',
+    })
+
+    activeModal = null
+    authorCurrentView = 'registrations'
+    currentPage = 'dashboard'
+    syncAuthorDataToStorage()
+    showToast(`Pendaftaran ${currentConf.shortName} berhasil!`)
+    renderApp()
+  })
+
   // Dashboard Sidebar Menu
   document.getElementById('menu-dash')?.addEventListener('click', () => {
     authorCurrentView = 'dashboard'
     activeModal = null
     renderApp()
+  })
+  document.getElementById('menu-registrations')?.addEventListener('click', () => {
+    authorCurrentView = 'registrations'
+    activeModal = null
+    renderApp()
+  })
+  document.querySelectorAll<HTMLButtonElement>('.btn-open-reg-modal').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.dataset.confId
+      const found = conferences.find((c) => c.id === cid)
+      if (found) {
+        currentConf = found
+        activeModal = 'register-seminar'
+        renderApp()
+      }
+    })
   })
   document.getElementById('menu-submissions')?.addEventListener('click', () => {
     authorCurrentView = 'my-submissions'
@@ -1720,7 +2797,11 @@ function attachEventListeners() {
     renderApp()
   })
   document.getElementById('dash-bell-btn')?.addEventListener('click', () => {
-    showToast('Semua notifikasi paper Anda telah diperbarui.')
+    authorNotificationsDB.forEach((n) => {
+      n.read = true
+    })
+    activeModal = 'notifications'
+    renderApp()
   })
 
   // Breadcrumb Back button in Review Detail & Final Paper
@@ -1733,7 +2814,7 @@ function attachEventListeners() {
   const searchInput = document.getElementById('submissions-search-input') as HTMLInputElement | null
   searchInput?.addEventListener('input', (e) => {
     submissionsSearchQuery = (e.target as HTMLInputElement).value
-    const filtered = submissionsDB.filter((sub) => {
+    const filtered = getUserSubmissions().filter((sub) => {
       const q = submissionsSearchQuery.trim().toLowerCase()
       const matchesSearch = !q || sub.paperId.toLowerCase().includes(q) || sub.title.toLowerCase().includes(q)
       const matchesStatus = submissionsStatusFilter === 'all' || sub.status === submissionsStatusFilter
@@ -1745,11 +2826,7 @@ function attachEventListeners() {
       if (filtered.length > 0) {
         tbody.innerHTML = filtered
           .map((sub) => {
-            let badgeClass = 'badge-under-review'
-            if (sub.status === 'Accepted') badgeClass = 'badge-accepted'
-            else if (sub.status === 'Revision') badgeClass = 'badge-revision'
-            else if (sub.status === 'Submitted') badgeClass = 'badge-submitted'
-            else if (sub.status === 'Rejected') badgeClass = 'badge-rejected'
+            const badgeClass = getPaperStatusBadgeClass(sub.status)
 
             const truncatedTitle = sub.title.length > 27 ? sub.title.slice(0, 25) + '...' : sub.title
 
@@ -1789,7 +2866,7 @@ function attachEventListeners() {
         if (!pid) return
         selectedPaperId = pid
         const sub = submissionsDB.find((s) => s.paperId === pid)
-        if (sub && sub.status === 'Accepted') {
+        if (sub && ['Accepted', 'Camera Ready', 'Published'].includes(sub.status)) {
           authorCurrentView = 'final-paper'
         } else {
           authorCurrentView = 'review-detail'
@@ -1805,24 +2882,54 @@ function attachEventListeners() {
     showToast(`Mengunduh manuskrip ${selectedPaperId}...`)
   })
 
+  const dropzoneRevision = document.getElementById('dropzone-revision-box')
   const inputRevisionFile = document.getElementById('input-revision-file') as HTMLInputElement | null
-  document.getElementById('btn-upload-revisi')?.addEventListener('click', () => {
+  const displayRevisionFile = document.getElementById('revision-file-display')
+
+  dropzoneRevision?.addEventListener('click', () => {
     inputRevisionFile?.click()
   })
   inputRevisionFile?.addEventListener('change', () => {
     const file = inputRevisionFile.files?.[0]
-    if (file) {
-      showToast(`Revisi manuskrip "${file.name}" berhasil diunggah!`)
-      const currentSub = submissionsDB.find((s) => s.paperId === selectedPaperId)
-      if (currentSub) {
-        currentSub.status = 'Under Review'
-      }
+    const err = validatePdfFile(file)
+    if (err) {
+      revisionError = err
+      selectedRevisionFile = null
+      renderApp()
+      return
+    }
+    revisionError = ''
+    selectedRevisionFile = file!
+    if (displayRevisionFile) {
+      displayRevisionFile.style.display = 'inline-flex'
+      displayRevisionFile.textContent = `File terpilih: ${file!.name} (${(file!.size / 1024).toFixed(1)} KB)`
+    }
+  })
+
+  document.getElementById('btn-upload-revisi')?.addEventListener('click', () => {
+    const err = validatePdfFile(selectedRevisionFile)
+    if (err) {
+      revisionError = err
+      renderApp()
+      return
+    }
+    const notes = (document.getElementById('input-revision-notes') as HTMLTextAreaElement)?.value.trim() || ''
+    const currentSub = submissionsDB.find((s) => s.paperId === selectedPaperId)
+    if (currentSub && selectedRevisionFile) {
+      currentSub.revisionFile = selectedRevisionFile.name
+      currentSub.revisionNotes = notes
+      currentSub.revisionSubmittedAt = 'Hari ini'
+      currentSub.status = 'Revised'
       activityLogDB.unshift({
         id: 'a' + (activityLogDB.length + 1),
-        title: `Revisi untuk ${selectedPaperId} berhasil diunggah`,
+        title: `Revisi untuk ${selectedPaperId} dikirim (Status: Revised)`,
         time: 'Baru saja',
       })
-      setTimeout(() => renderApp(), 800)
+      selectedRevisionFile = null
+      revisionError = ''
+      syncAuthorDataToStorage()
+      showToast(`Revisi "${currentSub.revisionFile}" berhasil diunggah! Status berubah menjadi Revised.`)
+      renderApp()
     }
   })
 
@@ -1845,32 +2952,71 @@ function attachEventListeners() {
   dropzoneFinal?.addEventListener('drop', (e) => {
     e.preventDefault()
     dropzoneFinal.classList.remove('drag-active')
-    const files = e.dataTransfer?.files
-    if (files && files.length > 0 && displayFinalFile) {
+    const file = e.dataTransfer?.files?.[0]
+    const err = validatePdfFile(file)
+    if (err) {
+      finalPaperError = err
+      selectedFinalFile = null
+      renderApp()
+      return
+    }
+    finalPaperError = ''
+    selectedFinalFile = file!
+    if (displayFinalFile) {
       displayFinalFile.style.display = 'inline-flex'
-      displayFinalFile.textContent = `File terpilih: ${files[0].name} (${(files[0].size / 1024).toFixed(1)} KB)`
+      displayFinalFile.textContent = `File terpilih: ${file!.name} (${(file!.size / 1024).toFixed(1)} KB)`
     }
   })
 
   inputFinalFile?.addEventListener('change', () => {
     const file = inputFinalFile.files?.[0]
-    if (file && displayFinalFile) {
+    const err = validatePdfFile(file)
+    if (err) {
+      finalPaperError = err
+      selectedFinalFile = null
+      renderApp()
+      return
+    }
+    finalPaperError = ''
+    selectedFinalFile = file!
+    if (displayFinalFile) {
       displayFinalFile.style.display = 'inline-flex'
-      displayFinalFile.textContent = `File terpilih: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`
+      displayFinalFile.textContent = `File terpilih: ${file!.name} (${(file!.size / 1024).toFixed(1)} KB)`
     }
   })
 
   document.getElementById('btn-kirim-final-paper')?.addEventListener('click', () => {
-    showToast('Dokumen final paper berhasil dikirim untuk proses publikasi!')
-    activityLogDB.unshift({
-      id: 'a' + (activityLogDB.length + 1),
-      title: `Final paper ${selectedPaperId} telah dikirim`,
-      time: 'Baru saja',
-    })
-    setTimeout(() => {
-      authorCurrentView = 'my-submissions'
+    const err = validatePdfFile(selectedFinalFile)
+    if (err) {
+      finalPaperError = err
       renderApp()
-    }, 1000)
+      return
+    }
+    const sub = submissionsDB.find((s) => s.paperId === selectedPaperId)
+    if (sub && selectedFinalFile) {
+      sub.finalFile = selectedFinalFile.name
+      sub.finalSubmittedAt = 'Hari ini'
+      sub.status = 'Camera Ready'
+      activityLogDB.unshift({
+        id: 'a' + (activityLogDB.length + 1),
+        title: `Final paper ${selectedPaperId} diterima sistem (Camera Ready)`,
+        time: 'Baru saja',
+      })
+      selectedFinalFile = null
+      finalPaperError = ''
+      syncAuthorDataToStorage()
+      showToast('Dokumen Camera Ready berhasil dikirim dan diterima sistem!')
+      renderApp()
+    }
+  })
+
+  document.getElementById('btn-author-open-loa')?.addEventListener('click', () => {
+    activeModal = 'loa'
+    renderApp()
+  })
+
+  document.getElementById('btn-author-print-loa')?.addEventListener('click', () => {
+    window.print()
   })
 
   // Submit Paper View form & file dropzone
@@ -1892,33 +3038,124 @@ function attachEventListeners() {
   dropzoneManuscript?.addEventListener('drop', (e) => {
     e.preventDefault()
     dropzoneManuscript.classList.remove('drag-active')
-    const files = e.dataTransfer?.files
-    if (files && files.length > 0 && displayManuscriptFile) {
+    const file = e.dataTransfer?.files?.[0]
+    const err = validatePdfFile(file)
+    if (err) {
+      submitPaperError = err
+      selectedManuscriptFile = null
+      renderApp()
+      return
+    }
+    submitPaperError = ''
+    selectedManuscriptFile = file!
+    if (displayManuscriptFile) {
       displayManuscriptFile.style.display = 'inline-flex'
-      displayManuscriptFile.textContent = `File terpilih: ${files[0].name} (${(files[0].size / 1024).toFixed(1)} KB)`
+      displayManuscriptFile.textContent = `File terpilih: ${file!.name} (${(file!.size / 1024).toFixed(1)} KB)`
     }
   })
 
   inputManuscriptFile?.addEventListener('change', () => {
     const file = inputManuscriptFile.files?.[0]
-    if (file && displayManuscriptFile) {
-      displayManuscriptFile.style.display = 'inline-flex'
-      displayManuscriptFile.textContent = `File terpilih: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`
+    const err = validatePdfFile(file)
+    if (err) {
+      submitPaperError = err
+      selectedManuscriptFile = null
+      renderApp()
+      return
     }
+    submitPaperError = ''
+    selectedManuscriptFile = file!
+    if (displayManuscriptFile) {
+      displayManuscriptFile.style.display = 'inline-flex'
+      displayManuscriptFile.textContent = `File terpilih: ${file!.name} (${(file!.size / 1024).toFixed(1)} KB)`
+    }
+  })
+
+  // Co-author dynamic boxes
+  const coAuthorsContainer = document.getElementById('co-authors-container')
+  const syncCoAuthorsFromDom = () => {
+    if (!coAuthorsContainer) return
+    const boxes = Array.from(coAuthorsContainer.querySelectorAll<HTMLElement>('.coauthor-box'))
+    coAuthorsDraft = boxes.map((box) => ({
+      name: (box.querySelector('.input-coauthor-name') as HTMLInputElement)?.value || '',
+      affiliation: (box.querySelector('.input-coauthor-affiliation') as HTMLInputElement)?.value || '',
+    }))
+  }
+  const renderCoAuthorsContainer = () => {
+    if (!coAuthorsContainer) return
+    coAuthorsContainer.innerHTML = coAuthorsDraft.map((item, idx) => renderCoAuthorBoxHtml(idx, item)).join('')
+    attachCoAuthorEvents()
+  }
+  const attachCoAuthorEvents = () => {
+    if (!coAuthorsContainer) return
+    coAuthorsContainer.querySelectorAll<HTMLInputElement>('.input-coauthor-name, .input-coauthor-affiliation').forEach((inp) => {
+      inp.addEventListener('input', syncCoAuthorsFromDom)
+    })
+    coAuthorsContainer.querySelectorAll<HTMLButtonElement>('.btn-remove-coauthor').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        syncCoAuthorsFromDom()
+        const idx = Number(btn.dataset.idx)
+        if (!Number.isNaN(idx)) {
+          coAuthorsDraft.splice(idx, 1)
+          renderCoAuthorsContainer()
+        }
+      })
+    })
+  }
+  attachCoAuthorEvents()
+
+  document.getElementById('btn-add-coauthor')?.addEventListener('click', () => {
+    syncCoAuthorsFromDom()
+    coAuthorsDraft.push({ name: '', affiliation: '' })
+    renderCoAuthorsContainer()
   })
 
   const formAuthorSubmit = document.getElementById('author-submit-form') as HTMLFormElement | null
   formAuthorSubmit?.addEventListener('submit', (e) => {
     e.preventDefault()
+    syncCoAuthorsFromDom()
     const userName = currentUser ? currentUser.name : 'Rina Ahmad'
+    const confId = (document.getElementById('submit-paper-conf') as HTMLSelectElement)?.value
+    const confObj = conferences.find((c) => c.id === confId) || conferences[0]
     const title = (document.getElementById('submit-paper-title') as HTMLInputElement)?.value.trim()
     const category = (document.getElementById('submit-paper-category') as HTMLSelectElement)?.value
     const abstract = (document.getElementById('submit-paper-abstract') as HTMLTextAreaElement)?.value.trim()
     const keywords = (document.getElementById('submit-paper-keywords') as HTMLInputElement)?.value.trim()
     const author = (document.getElementById('submit-paper-author') as HTMLInputElement)?.value.trim() || userName
-    const affiliation = (document.getElementById('submit-paper-affiliation') as HTMLInputElement)?.value.trim() || 'Universitas Indonesia'
+    const affiliation = (document.getElementById('submit-paper-affiliation') as HTMLInputElement)?.value.trim()
 
-    if (!title) return
+    const incompleteCoAuthor = coAuthorsDraft.some((c) => {
+      const hasName = c.name.trim().length > 0
+      const hasAff = c.affiliation.trim().length > 0
+      return (hasName && !hasAff) || (!hasName && hasAff)
+    })
+    if (incompleteCoAuthor) {
+      submitPaperError = 'Mohon lengkapi nama dan afiliasi pada setiap box penulis tambahan.'
+      renderApp()
+      return
+    }
+
+    const filledCoAuthors = coAuthorsDraft
+      .map((c) => ({ name: c.name.trim(), affiliation: c.affiliation.trim() }))
+      .filter((c) => c.name.length > 0 && c.affiliation.length > 0)
+
+    if (!title || !category || !abstract || !keywords || !author || !affiliation) {
+      submitPaperError = 'Mohon lengkapi seluruh kolom metadata makalah terlebih dahulu.'
+      renderApp()
+      return
+    }
+
+    const fileErr = validatePdfFile(selectedManuscriptFile)
+    if (fileErr) {
+      submitPaperError = fileErr
+      renderApp()
+      return
+    }
+
+    const allAuthors = [author, ...filledCoAuthors.map((c) => c.name)].join(', ')
+    const allAffiliations = [affiliation, ...filledCoAuthors.map((c) => c.affiliation)]
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .join('; ')
 
     const nextNumber = 1042 + submissionsDB.length + 1
     const nextPaperId = `PD-${nextNumber}`
@@ -1927,38 +3164,37 @@ function attachEventListeners() {
       id: 's' + (submissionsDB.length + 1),
       paperId: nextPaperId,
       title,
-      authors: author,
-      affiliation,
-      category: category || 'Artificial Intelligence',
-      conference: 'ICTI 2026',
-      status: 'Under Review',
+      authors: allAuthors,
+      authorEmail: currentUser?.email || 'rina@email.com',
+      affiliation: allAffiliations,
+      category,
+      conference: confObj.shortName,
+      status: 'Submitted',
       submittedAt: 'Hari ini',
       abstract,
       keywords,
-      manuscriptFile: `manuscript_${nextPaperId}.pdf`,
-      reviewerNotes: [
-        {
-          reviewer: 'Catatan reviewer',
-          note: 'Paper telah diterima dan saat ini sedang dalam proses review.',
-        },
-      ],
-      revisionDeadline: '10 Nov 2026',
+      manuscriptFile: selectedManuscriptFile!.name,
+      revisionDeadline: confObj.deadlines[0]?.date || '10 Nov 2026',
       publicationInfo: {
-        proceedings: 'ICTI 2026',
+        proceedings: confObj.shortName,
         isbn: '978-602-456-789-0',
         doi: 'Segera tersedia',
-        deadline: '20 Nov 2026',
+        deadline: confObj.deadlines[2]?.date || '20 Nov 2026',
       },
     }
 
     submissionsDB.unshift(newSub)
     activityLogDB.unshift({
       id: 'a' + (activityLogDB.length + 1),
-      title: `Paper "${title.slice(0, 30)}..." berhasil dikirim`,
+      title: `Paper ${nextPaperId} "${title.slice(0, 26)}..." dikirim (Submitted)`,
       time: 'Baru saja',
     })
 
-    showToast(`Paper "${title}" berhasil disubmit!`)
+    submitPaperError = ''
+    selectedManuscriptFile = null
+    coAuthorsDraft = []
+    syncAuthorDataToStorage()
+    showToast(`Paper ${nextPaperId} berhasil disubmit dengan status Submitted!`)
     authorCurrentView = 'my-submissions'
     renderApp()
   })
