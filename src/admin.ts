@@ -77,6 +77,11 @@ const icons = {
     <polyline points="3 6 5 6 21 6"/>
     <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
   </svg>`,
+  menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <line x1="3" y1="6" x2="21" y2="6"/>
+    <line x1="3" y1="12" x2="21" y2="12"/>
+    <line x1="3" y1="18" x2="21" y2="18"/>
+  </svg>`,
 }
 
 // ─────────────────────────────────────────
@@ -276,6 +281,44 @@ const adminProfile = {
 
 let ADMIN_EMAIL = 'admin@pubdesk.org'
 let ADMIN_PASSWORD = 'admin123'
+let adminMobileMenuOpen = false
+
+const ADMIN_VIEW_STATE_KEY = 'pubdesk_admin_view_state_v1'
+
+function saveAdminViewState(): void {
+  try {
+    sessionStorage.setItem(
+      ADMIN_VIEW_STATE_KEY,
+      JSON.stringify({
+        isLoggedIn: state.isLoggedIn,
+        currentTab: state.currentTab,
+        seminarsSubTab: state.seminarsSubTab,
+        sessionsSubTab: state.sessionsSubTab,
+      })
+    )
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function restoreAdminViewState(): void {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_VIEW_STATE_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as {
+      isLoggedIn?: boolean
+      currentTab?: AdminTab
+      seminarsSubTab?: 'daftar' | 'peserta'
+      sessionsSubTab?: 'sessions' | 'proceedings'
+    }
+    if (typeof saved.isLoggedIn === 'boolean') state.isLoggedIn = saved.isLoggedIn
+    if (saved.currentTab) state.currentTab = saved.currentTab
+    if (saved.seminarsSubTab) state.seminarsSubTab = saved.seminarsSubTab
+    if (saved.sessionsSubTab) state.sessionsSubTab = saved.sessionsSubTab
+  } catch {
+    // ignore invalid JSON
+  }
+}
 
 const state: AdminState = {
   isLoggedIn: false,
@@ -1014,7 +1057,7 @@ function renderSidebar(): string {
     .join('')
 
   return `
-    <aside class="admin-sidebar">
+    <aside class="admin-sidebar ${adminMobileMenuOpen ? 'mobile-open' : ''}" id="admin-sidebar">
       <a href="#dashboard" class="sidebar-brand">
         <div class="sidebar-logo-icon">P</div>
         <div class="sidebar-brand-title">PubDesk</div>
@@ -1068,9 +1111,14 @@ function renderHeader(): string {
 
   return `
     <header class="admin-header">
-      <div class="header-title-box">
-        <h1>${title}</h1>
-        <p>${subtitle}</p>
+      <div class="header-left-group">
+        <button type="button" class="adm-mobile-menu-btn" id="btn-admin-mobile-menu" aria-label="Buka menu admin">
+          ${icons.menu}
+        </button>
+        <div class="header-title-box">
+          <h1>${title}</h1>
+          <p>${subtitle}</p>
+        </div>
       </div>
       <div class="header-actions">
         <button class="header-icon-btn" title="Notifikasi" id="btn-admin-bell">
@@ -1536,12 +1584,12 @@ function renderMonitoringScreen(): string {
   return `
     <div class="controls-bar">
       <div class="controls-left">
-        <select class="filter-select" id="select-monitoring-reviewer" style="min-width: 220px;">
+        <select class="filter-select" id="select-monitoring-reviewer">
           <option value="all" ${state.monitoringReviewerFilter === 'all' ? 'selected' : ''}>Semua reviewer</option>
           ${reviewersData.map((r) => `<option value="${r.name}" ${state.monitoringReviewerFilter === r.name ? 'selected' : ''}>${r.name}</option>`).join('')}
         </select>
 
-        <select class="filter-select" id="select-monitoring-status" style="min-width: 180px;">
+        <select class="filter-select" id="select-monitoring-status">
           <option value="all" ${state.monitoringStatusFilter === 'all' ? 'selected' : ''}>Semua status</option>
           <option value="Selesai" ${state.monitoringStatusFilter === 'Selesai' ? 'selected' : ''}>Selesai</option>
           <option value="Dalam proses" ${state.monitoringStatusFilter === 'Dalam proses' ? 'selected' : ''}>Dalam proses</option>
@@ -1888,7 +1936,7 @@ function renderSessionsScreen(): string {
 // ─────────────────────────────────────────
 function renderSettingsScreen(): string {
   return `
-    <div class="table-card" style="padding: 28px 32px; max-width: 620px;">
+    <div class="table-card adm-settings-card" style="max-width: 620px; width: 100%;">
       <h3 style="font-size: 16px; margin-bottom: 6px; color:#0f172a;">Profil Akun Administrator</h3>
       <p style="color:#64748b; font-size: 13px; margin-bottom: 24px;">
         Sesuaikan profil data diri dan kata sandi akun administrator PubDesk.
@@ -1979,7 +2027,7 @@ function renderModals(): string {
           </div>
 
           <form id="form-assign-reviewer-paper">
-            <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:12px; align-items:end;">
+            <div class="adm-form-grid-15-1" style="align-items:end;">
               <div class="form-group" style="margin-bottom:0;">
                 <label class="form-label">Pilih Reviewer</label>
                 <select id="assign-rev-select" class="form-control" required>${activeRevOpts}</select>
@@ -2124,7 +2172,7 @@ function renderModals(): string {
             <div class="form-group">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
                 <label class="form-label" style="margin-bottom:0;">Catatan Keputusan &amp; Notifikasi untuk Peserta</label>
-                <div style="display:flex; gap:6px;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
                   <button type="button" class="btn-action-edit btn-dec-template" data-tpl="accept">Template Accept</button>
                   <button type="button" class="btn-action-edit btn-dec-template" data-tpl="revision">Template Revisi</button>
                   <button type="button" class="btn-action-edit btn-dec-template" data-tpl="reject">Template Reject</button>
@@ -2154,7 +2202,7 @@ function renderModals(): string {
             <button class="adm-modal-close" id="btn-close-modal">✕</button>
           </div>
           <div style="border:1.5px solid #cbd5e1; border-radius:10px; padding:24px; background:#ffffff; color:#0f172a; line-height:1.65;">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:12px; margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; border-bottom:2px solid #0f172a; padding-bottom:12px; margin-bottom:16px;">
               <div>
                 <div style="font-size:17px; font-weight:800;">${confObj?.title || sub.conference}</div>
                 <div style="font-size:12.5px; color:#475569;">${confObj?.dates || '2026'} • ${confObj?.location || 'PubDesk Conference Portal'}</div>
@@ -2221,7 +2269,7 @@ function renderModals(): string {
           </div>
           <form id="form-save-seminar">
             <div style="font-size:12px; font-weight:700; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:10px;">1. Informasi Umum</div>
-            <div style="display:grid; grid-template-columns:1fr 2fr; gap:12px;">
+            <div class="adm-form-grid-1-2">
               <div class="form-group">
                 <label class="form-label">Singkatan</label>
                 <input type="text" id="sem-short" class="form-control" value="${sem?.shortName || ''}" placeholder="ICTI 2027" required />
@@ -2231,7 +2279,7 @@ function renderModals(): string {
                 <input type="text" id="sem-title" class="form-control" value="${sem?.title || ''}" required />
               </div>
             </div>
-            <div style="display:grid; grid-template-columns:1.3fr 1fr; gap:12px;">
+            <div class="adm-form-grid-13-1">
               <div class="form-group">
                 <label class="form-label">Tagline / Subjudul</label>
                 <input type="text" id="sem-tagline" class="form-control" value="${sem?.tagline || ''}" placeholder="Beyond Ideas, shaping tomorrow." />
@@ -2241,7 +2289,7 @@ function renderModals(): string {
                 <input type="text" id="sem-daterange" class="form-control" value="${sem?.dateRange || ''}" placeholder="Jakarta • 12–14 Nov" />
               </div>
             </div>
-            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px;">
+            <div class="adm-form-grid-3">
               <div class="form-group">
                 <label class="form-label">Tanggal Lengkap</label>
                 <input type="text" id="sem-dates" class="form-control" value="${sem?.dates || ''}" placeholder="12–14 November 2026" required />
@@ -2264,7 +2312,7 @@ function renderModals(): string {
             </div>
 
             <div style="font-size:12px; font-weight:700; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em; margin:16px 0 10px; padding-top:12px; border-top:1px solid #e2e8f0;">2. Jadwal Penting (Deadlines) &amp; Timeline</div>
-            <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:10px;">
+            <div class="adm-form-grid-4">
               <div class="form-group">
                 <label class="form-label">Batas Submission</label>
                 <input type="text" id="sem-deadline" class="form-control" value="${sem?.deadline || '20 Okt 2026'}" required />
@@ -2282,7 +2330,7 @@ function renderModals(): string {
                 <input type="text" id="sem-conf-date" class="form-control" value="${sem?.conferenceStartDate || '12 Nov 2026'}" required />
               </div>
             </div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div class="adm-form-grid-2">
               ${defaultTimeline
                 .map(
                   (t, i) => `
@@ -2327,7 +2375,7 @@ function renderModals(): string {
               ${defaultFees
                 .map(
                   (f, idx) => `
-                <div style="display:grid; grid-template-columns:0.9fr 1fr 1fr 1fr; gap:8px; align-items:center;">
+                <div class="adm-form-grid-fee">
                   <span style="font-size:12.5px; font-weight:600; color:#1e293b;">${f.category}</span>
                   <input type="text" id="sem-fee-eb-${idx}" class="form-control" style="height:34px; font-size:12.5px;" value="${f.earlyBird}" placeholder="Early Bird" required />
                   <input type="text" id="sem-fee-reg-${idx}" class="form-control" style="height:34px; font-size:12.5px;" value="${f.regular}" placeholder="Regular" required />
@@ -2362,7 +2410,7 @@ function renderModals(): string {
             <div><strong>File Final:</strong> ${sub.finalFile || 'Belum diunggah'}</div>
           </div>
           <form id="form-save-pub-meta">
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="adm-form-grid-2">
               <div class="form-group">
                 <label class="form-label">Prosiding</label>
                 <input type="text" id="pub-proc" class="form-control" value="${sub.publicationInfo.proceedings}" required />
@@ -2598,7 +2646,7 @@ function renderModals(): string {
               <label class="form-label">Nama Sesi</label>
               <input type="text" id="add-session-name" class="form-control" value="${ses?.name || ''}" placeholder="Contoh: Machine Learning & Big Data" required />
             </div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="adm-form-grid-2">
               <div class="form-group">
                 <label class="form-label">Waktu Sesi</label>
                 <input type="text" id="add-session-time" class="form-control" value="${ses?.time || ''}" placeholder="Contoh: 14 Nov • 09:00" required />
@@ -2686,10 +2734,12 @@ function renderModals(): string {
 // ─────────────────────────────────────────
 function renderApp(): void {
   pullExternalUpdatesToAdmin()
+  saveAdminViewState()
   const root = document.getElementById('admin-app')
   if (!root) return
 
   if (!state.isLoggedIn) {
+    adminMobileMenuOpen = false
     root.innerHTML = renderLoginView()
     attachLoginEvents()
     return
@@ -2707,6 +2757,7 @@ function renderApp(): void {
 
   root.innerHTML = `
     <div class="admin-layout">
+      <div class="adm-mobile-backdrop ${adminMobileMenuOpen ? 'open' : ''}" id="adm-mobile-backdrop"></div>
       ${renderSidebar()}
       <main class="admin-main">
         ${renderHeader()}
@@ -2725,6 +2776,14 @@ function renderApp(): void {
 // EVENT LISTENERS
 // ─────────────────────────────────────────
 function attachLoginEvents(): void {
+  document.querySelector('.login-back-link')?.addEventListener('click', () => {
+    try {
+      sessionStorage.removeItem('pubdesk_main_view_state_v1')
+    } catch {
+      // ignore
+    }
+  })
+
   document.getElementById('admin-login-form')?.addEventListener('submit', (e) => {
     e.preventDefault()
     const email = (document.getElementById('adm-email') as HTMLInputElement)?.value.trim()
@@ -2786,10 +2845,25 @@ function assignReviewerToPaper(paperId: string, reviewerId: string, deadline: st
 }
 
 function attachDashboardEvents(): void {
+  const closeAdminDrawer = () => {
+    adminMobileMenuOpen = false
+    document.getElementById('admin-sidebar')?.classList.remove('mobile-open')
+    document.getElementById('adm-mobile-backdrop')?.classList.remove('open')
+  }
+
+  document.getElementById('btn-admin-mobile-menu')?.addEventListener('click', () => {
+    adminMobileMenuOpen = !adminMobileMenuOpen
+    document.getElementById('admin-sidebar')?.classList.toggle('mobile-open', adminMobileMenuOpen)
+    document.getElementById('adm-mobile-backdrop')?.classList.toggle('open', adminMobileMenuOpen)
+  })
+
+  document.getElementById('adm-mobile-backdrop')?.addEventListener('click', closeAdminDrawer)
+
   document.querySelectorAll<HTMLButtonElement>('.sidebar-item[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tab = btn.getAttribute('data-tab') as AdminTab
       if (tab) {
+        adminMobileMenuOpen = false
         state.currentTab = tab
         renderApp()
       }
@@ -2797,6 +2871,7 @@ function attachDashboardEvents(): void {
   })
 
   document.getElementById('btn-sidebar-logout')?.addEventListener('click', () => {
+    adminMobileMenuOpen = false
     state.isLoggedIn = false
     renderApp()
     showAdminToast('Anda telah logout dari Admin PubDesk.')
@@ -3601,6 +3676,7 @@ function attachDashboardEvents(): void {
 }
 
 // ─────────────────────────────────────────
-// INITIALIZATION — selalu mulai dari Login
+// INITIALIZATION — pulihkan posisi halaman saat refresh
 // ─────────────────────────────────────────
+restoreAdminViewState()
 renderApp()

@@ -76,6 +76,50 @@ const revIcons = {
     <circle cx="12" cy="5" r="1"/>
     <circle cx="12" cy="19" r="1"/>
   </svg>`,
+  menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <line x1="3" y1="6" x2="21" y2="6"/>
+    <line x1="3" y1="12" x2="21" y2="12"/>
+    <line x1="3" y1="18" x2="21" y2="18"/>
+  </svg>`,
+}
+
+let revMobileMenuOpen = false
+
+const REVIEWER_VIEW_STATE_KEY = 'pubdesk_reviewer_view_state_v1'
+
+function saveReviewerViewState() {
+  try {
+    sessionStorage.setItem(
+      REVIEWER_VIEW_STATE_KEY,
+      JSON.stringify({
+        isLoggedIn: state.isLoggedIn,
+        currentView: state.currentView,
+        selectedPaperId: state.selectedPaperId,
+        manuscriptSubtab: state.manuscriptSubtab,
+      })
+    )
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function restoreReviewerViewState() {
+  try {
+    const raw = sessionStorage.getItem(REVIEWER_VIEW_STATE_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as {
+      isLoggedIn?: boolean
+      currentView?: ReviewerView
+      selectedPaperId?: string
+      manuscriptSubtab?: 'abstrak' | 'manuskrip' | 'riwayat'
+    }
+    if (typeof saved.isLoggedIn === 'boolean') state.isLoggedIn = saved.isLoggedIn
+    if (saved.currentView) state.currentView = saved.currentView
+    if (saved.selectedPaperId) state.selectedPaperId = saved.selectedPaperId
+    if (saved.manuscriptSubtab) state.manuscriptSubtab = saved.manuscriptSubtab
+  } catch {
+    // ignore invalid JSON
+  }
 }
 
 // ─────────────────────────────────────────
@@ -1116,6 +1160,14 @@ function renderReviewerLoginPage(): string {
 }
 
 function attachReviewerLoginListeners() {
+  document.getElementById('btn-reviewer-back-home')?.addEventListener('click', () => {
+    try {
+      sessionStorage.removeItem('pubdesk_main_view_state_v1')
+    } catch {
+      // ignore
+    }
+  })
+
   const form = document.getElementById('form-reviewer-login') as HTMLFormElement | null
   form?.addEventListener('submit', (e) => {
     e.preventDefault()
@@ -1133,11 +1185,13 @@ function attachReviewerLoginListeners() {
 // MAIN APP COMPONENT
 // ─────────────────────────────────────────
 export function renderReviewerApp(containerSelector = '#reviewer-app') {
+  saveReviewerViewState()
   const container = document.querySelector<HTMLDivElement>(containerSelector)
   if (!container) return
 
   // Tampilkan halaman login terlebih dahulu tanpa register
   if (!state.isLoggedIn) {
+    revMobileMenuOpen = false
     container.innerHTML = renderReviewerLoginPage()
     attachReviewerLoginListeners()
     return
@@ -1164,8 +1218,9 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
 
   container.innerHTML = `
   <div class="rev-layout">
+    <div class="rev-mobile-backdrop ${revMobileMenuOpen ? 'open' : ''}" id="rev-mobile-backdrop"></div>
     <!-- SIDEBAR -->
-    <aside class="rev-sidebar">
+    <aside class="rev-sidebar ${revMobileMenuOpen ? 'mobile-open' : ''}" id="rev-sidebar">
       <div class="rev-brand" id="rev-brand-logo" title="PubDesk Reviewer Portal">
         <div class="rev-brand-logo">P</div>
         PubDesk
@@ -1208,9 +1263,14 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
     <main class="rev-main">
       <!-- TOP BAR -->
       <header class="rev-topbar">
-        <div class="rev-topbar-title">
-          <h1>${headerInfo.title}</h1>
-          <p>${headerInfo.subtitle}</p>
+        <div class="rev-topbar-left">
+          <button type="button" class="rev-mobile-menu-btn" id="btn-rev-mobile-menu" aria-label="Buka menu reviewer">
+            ${revIcons.menu}
+          </button>
+          <div class="rev-topbar-title">
+            <h1>${headerInfo.title}</h1>
+            <p>${headerInfo.subtitle}</p>
+          </div>
         </div>
         <div class="rev-topbar-actions">
           <button class="rev-icon-btn" id="rev-btn-bell" title="Notifikasi Review">
@@ -1254,39 +1314,60 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
 // EVENT LISTENERS FOR REVIEWER PORTAL
 // ─────────────────────────────────────────
 function attachReviewerListeners() {
+  const closeRevDrawer = () => {
+    revMobileMenuOpen = false
+    document.getElementById('rev-sidebar')?.classList.remove('mobile-open')
+    document.getElementById('rev-mobile-backdrop')?.classList.remove('open')
+  }
+
+  document.getElementById('btn-rev-mobile-menu')?.addEventListener('click', () => {
+    revMobileMenuOpen = !revMobileMenuOpen
+    document.getElementById('rev-sidebar')?.classList.toggle('mobile-open', revMobileMenuOpen)
+    document.getElementById('rev-mobile-backdrop')?.classList.toggle('open', revMobileMenuOpen)
+  })
+
+  document.getElementById('rev-mobile-backdrop')?.addEventListener('click', closeRevDrawer)
+
   // Brand Logo -> Dashboard
   document.getElementById('rev-brand-logo')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.currentView = 'dashboard'
     renderReviewerApp()
   })
 
   // Sidebar navigation
   document.getElementById('nav-rev-dashboard')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.currentView = 'dashboard'
     renderReviewerApp()
   })
 
   document.getElementById('nav-rev-my-reviews')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.currentView = 'my-reviews'
     renderReviewerApp()
   })
 
   document.getElementById('nav-rev-assigned')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.currentView = 'assigned-papers'
     renderReviewerApp()
   })
 
   document.getElementById('nav-rev-notifications')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.currentView = 'notifications'
     renderReviewerApp()
   })
 
   document.getElementById('nav-rev-profile')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.profileModalOpen = true
     renderReviewerApp()
   })
 
   document.getElementById('rev-user-card')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     state.profileModalOpen = true
     renderReviewerApp()
   })
@@ -1302,6 +1383,7 @@ function attachReviewerListeners() {
   })
 
   document.getElementById('nav-rev-logout')?.addEventListener('click', () => {
+    revMobileMenuOpen = false
     if (confirm('Apakah Anda ingin keluar dari Portal Reviewer?')) {
       state.isLoggedIn = false
       showToast('Anda telah keluar dari Portal Reviewer.')
@@ -1537,5 +1619,6 @@ function attachReviewerListeners() {
 
 // Auto-run if container is present on page load
 if (document.querySelector('#reviewer-app')) {
+  restoreReviewerViewState()
   renderReviewerApp('#reviewer-app')
 }

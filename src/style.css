@@ -59,8 +59,11 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 h1,
@@ -178,6 +181,30 @@ img {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.navbar-menu {
+  display: contents;
+}
+
+.navbar-mobile-toggle {
+  display: none;
+  margin-left: auto;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text-primary);
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.navbar-mobile-toggle svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* =========================================
@@ -2181,11 +2208,18 @@ img {
 }
 
 /* Submissions Table */
+.table-responsive-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .author-table-card {
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
-  overflow: hidden;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
 }
 
@@ -2560,5 +2594,344 @@ img {
 @media (max-width: 768px) {
   .public-section-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================
+   COMPREHENSIVE MULTI-DEVICE RESPONSIVENESS
+   ========================================= */
+.dash-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mobile-menu-btn {
+  display: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #1e293b;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.mobile-menu-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.mobile-drawer-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 290;
+}
+
+.mobile-drawer-backdrop.open {
+  display: block;
+}
+
+@media (max-width: 1024px) {
+  .conference-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .detail-hero-inner {
+    grid-template-columns: 220px 1fr;
+    gap: 24px;
+  }
+
+  .detail-body-inner {
+    grid-template-columns: 1fr 240px;
+    gap: 20px;
+  }
+}
+
+@media (max-width: 860px) {
+  .navbar {
+    padding: 0 16px;
+  }
+
+  .navbar-inner {
+    gap: 12px;
+    position: relative;
+  }
+
+  .navbar-mobile-toggle {
+    display: inline-flex;
+  }
+
+  .navbar-menu {
+    display: none;
+    position: absolute;
+    top: 56px;
+    left: -16px;
+    right: -16px;
+    background: #ffffff;
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow-md);
+    padding: 14px 16px 18px;
+    flex-direction: column;
+    gap: 12px;
+    z-index: 200;
+  }
+
+  .navbar-menu.open {
+    display: flex;
+  }
+
+  .navbar-nav {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .navbar-nav a {
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  .navbar-actions {
+    margin-left: 0;
+    width: 100%;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-light);
+    gap: 8px;
+  }
+
+  .navbar-actions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .home-hero {
+    padding: 36px 16px 40px;
+  }
+
+  .detail-hero-inner {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .detail-hero-image {
+    max-width: 380px;
+  }
+
+  .detail-body-inner {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .detail-sidebar {
+    position: static;
+  }
+}
+
+@media (max-width: 768px) {
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+
+  .dash-sidebar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    height: 100dvh;
+    z-index: 300;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+    box-shadow: var(--shadow-lg);
+    overflow-y: auto;
+  }
+
+  .dash-sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .dash-topbar {
+    padding: 12px 16px;
+    min-height: 64px;
+    gap: 10px;
+  }
+
+  .dash-topbar-title h1 {
+    font-size: 18px;
+    line-height: 1.25;
+  }
+
+  .dash-topbar-title p {
+    font-size: 12px;
+  }
+
+  .dash-topbar-actions {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .dash-body {
+    padding: 16px 16px 32px;
+    gap: 16px;
+  }
+
+  .author-form-card,
+  .author-white-card,
+  .dash-box {
+    padding: 20px 16px;
+  }
+
+  .author-filter-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .author-filter-dropdown {
+    width: 100%;
+  }
+
+  .author-submissions-table {
+    min-width: 580px;
+  }
+
+  .author-submissions-table thead th,
+  .author-submissions-table tbody td {
+    padding: 12px 14px;
+  }
+
+  .fees-table {
+    min-width: 480px;
+  }
+}
+
+@media (max-width: 640px) {
+  .main-content {
+    padding: 28px 16px 36px;
+  }
+
+  .content-section {
+    margin-bottom: 32px;
+  }
+
+  .home-hero-title {
+    font-size: 26px;
+  }
+
+  .home-hero-title br {
+    display: none;
+  }
+
+  .home-hero-subtitle {
+    font-size: 14px;
+  }
+
+  .section-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .section-title {
+    font-size: 17px;
+  }
+
+  .conference-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .timeline-steps-clean {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
+
+  .detail-hero {
+    padding: 20px 16px;
+  }
+
+  .detail-title {
+    font-size: 21px;
+  }
+
+  .detail-actions {
+    flex-wrap: wrap;
+  }
+
+  .detail-tabs {
+    padding: 0 12px;
+  }
+
+  .detail-tabs-inner {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .detail-tab {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 12px 12px;
+  }
+
+  .detail-body {
+    padding: 20px 16px;
+  }
+
+  .detail-card {
+    padding: 18px 16px;
+  }
+
+  .topics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .author-meta-item,
+  .submission-item,
+  .author-deadline-banner,
+  .review-score-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .author-form-footer {
+    justify-content: stretch;
+  }
+
+  .author-form-footer .btn-author-dark {
+    width: 100%;
+  }
+
+  .review-score-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .loa-meta-right {
+    text-align: left !important;
+  }
+
+  .auth-card {
+    padding: 24px 20px;
+  }
+
+  .modal-overlay {
+    padding: 12px;
+  }
+
+  .modal-content {
+    padding: 20px 16px;
+  }
+
+  .toast-notice {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
   }
 }

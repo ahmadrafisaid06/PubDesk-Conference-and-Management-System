@@ -649,6 +649,15 @@ const icons = {
     <path d="M12 12v9"/>
     <path d="m16 16-4-4-4 4"/>
   </svg>`,
+  menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <line x1="3" y1="6" x2="21" y2="6"/>
+    <line x1="3" y1="12" x2="21" y2="12"/>
+    <line x1="3" y1="18" x2="21" y2="18"/>
+  </svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <line x1="18" y1="6" x2="6" y2="18"/>
+    <line x1="6" y1="6" x2="18" y2="18"/>
+  </svg>`,
 }
 
 // ─────────────────────────────────────────
@@ -674,6 +683,68 @@ let selectedManuscriptFile: File | null = null
 let selectedRevisionFile: File | null = null
 let selectedFinalFile: File | null = null
 let coAuthorsDraft: { name: string; affiliation: string }[] = []
+let mobileMenuOpen: boolean = false
+let detailActiveTab: string = 'overview'
+
+const MAIN_VIEW_STATE_KEY = 'pubdesk_main_view_state_v1'
+
+function saveMainViewState() {
+  try {
+    sessionStorage.setItem(
+      MAIN_VIEW_STATE_KEY,
+      JSON.stringify({
+        currentPage,
+        authorCurrentView,
+        currentConfId: currentConf?.id,
+        detailActiveTab,
+        selectedPaperId,
+        currentUser,
+      })
+    )
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function restoreMainViewState() {
+  try {
+    applyExternalAdminSync()
+    const raw = sessionStorage.getItem(MAIN_VIEW_STATE_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as {
+      currentPage?: PageType
+      authorCurrentView?: AuthorView
+      currentConfId?: string
+      detailActiveTab?: string
+      selectedPaperId?: string
+      currentUser?: User | null
+    }
+    if (saved.currentUser && saved.currentUser.email) {
+      if (!usersDB.some((u) => u.email.toLowerCase() === saved.currentUser!.email.toLowerCase())) {
+        usersDB.push(saved.currentUser)
+      }
+      currentUser = saved.currentUser
+    }
+    if (saved.currentConfId) {
+      const foundConf = conferences.find((c) => c.id === saved.currentConfId)
+      if (foundConf) currentConf = foundConf
+    }
+    if (saved.detailActiveTab) {
+      detailActiveTab = saved.detailActiveTab
+    }
+    if (saved.selectedPaperId && submissionsDB.some((s) => s.paperId === saved.selectedPaperId)) {
+      selectedPaperId = saved.selectedPaperId
+    }
+    if (saved.authorCurrentView) {
+      authorCurrentView = saved.authorCurrentView
+    }
+    if (saved.currentPage) {
+      currentPage = saved.currentPage === 'dashboard' && !currentUser ? 'login' : saved.currentPage
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+}
 
 function renderCoAuthorBoxHtml(idx: number, item: { name: string; affiliation: string }): string {
   return `
@@ -918,7 +989,7 @@ function showToast(message: string) {
 function renderNavbar(): string {
   const userActions = currentUser
     ? `
-      <div style="display:flex; align-items:center; gap:10px;">
+      <div class="navbar-actions">
         <button class="btn btn-outline btn-sm" id="btn-to-dashboard" style="display:flex; align-items:center; gap:6px;">
           ${icons.dashboard} Dashboard
         </button>
@@ -944,12 +1015,17 @@ function renderNavbar(): string {
         <div class="navbar-logo-icon">P</div>
         PubDesk
       </div>
-      <div class="navbar-nav">
-        <a href="#" class="${currentPage === 'home' ? 'active' : ''}" id="nav-beranda">Beranda</a>
-        <a href="#" id="nav-konferensi">Konferensi</a>
-        <a href="#" id="nav-tentang">Tentang</a>
+      <button type="button" class="navbar-mobile-toggle" id="btn-mobile-nav-toggle" aria-label="Buka menu navigasi" aria-expanded="${mobileMenuOpen ? 'true' : 'false'}">
+        ${icons.menu}
+      </button>
+      <div class="navbar-menu ${mobileMenuOpen ? 'open' : ''}" id="navbar-menu-collapse">
+        <div class="navbar-nav">
+          <a href="#" class="${currentPage === 'home' ? 'active' : ''}" id="nav-beranda">Beranda</a>
+          <a href="#" id="nav-konferensi">Konferensi</a>
+          <a href="#" id="nav-tentang">Tentang</a>
+        </div>
+        ${userActions}
       </div>
-      ${userActions}
     </div>
   </nav>`
 }
@@ -1210,12 +1286,12 @@ function renderDetailPage(conf: Conference): string {
       <!-- DETAIL TABS -->
       <div class="detail-tabs">
         <div class="detail-tabs-inner">
-          <button class="detail-tab active" data-tab="overview" id="tab-overview">Overview</button>
-          <button class="detail-tab" data-tab="topics" id="tab-topics">Topics</button>
-          <button class="detail-tab" data-tab="cfp" id="tab-cfp">Call for Paper &amp; Ketentuan</button>
-          <button class="detail-tab" data-tab="fees" id="tab-fees">Fees</button>
-          <button class="detail-tab" data-tab="timeline" id="tab-timeline">Timeline</button>
-          <button class="detail-tab" data-tab="jadwal" id="tab-jadwal">Jadwal Sesi</button>
+          <button class="detail-tab ${detailActiveTab === 'overview' ? 'active' : ''}" data-tab="overview" id="tab-overview">Overview</button>
+          <button class="detail-tab ${detailActiveTab === 'topics' ? 'active' : ''}" data-tab="topics" id="tab-topics">Topics</button>
+          <button class="detail-tab ${detailActiveTab === 'cfp' ? 'active' : ''}" data-tab="cfp" id="tab-cfp">Call for Paper &amp; Ketentuan</button>
+          <button class="detail-tab ${detailActiveTab === 'fees' ? 'active' : ''}" data-tab="fees" id="tab-fees">Fees</button>
+          <button class="detail-tab ${detailActiveTab === 'timeline' ? 'active' : ''}" data-tab="timeline" id="tab-timeline">Timeline</button>
+          <button class="detail-tab ${detailActiveTab === 'jadwal' ? 'active' : ''}" data-tab="jadwal" id="tab-jadwal">Jadwal Sesi</button>
         </div>
       </div>
 
@@ -1225,7 +1301,7 @@ function renderDetailPage(conf: Conference): string {
           <!-- MAIN COLUMN -->
           <div>
             <!-- OVERVIEW TAB -->
-            <div class="tab-panel active" id="panel-overview">
+            <div class="tab-panel ${detailActiveTab === 'overview' ? 'active' : ''}" id="panel-overview">
               <div class="detail-card">
                 <h3 class="detail-card-title">Tentang konferensi</h3>
                 <p class="detail-description">${conf.description}</p>
@@ -1237,7 +1313,7 @@ function renderDetailPage(conf: Conference): string {
             </div>
 
             <!-- TOPICS TAB -->
-            <div class="tab-panel" id="panel-topics">
+            <div class="tab-panel ${detailActiveTab === 'topics' ? 'active' : ''}" id="panel-topics">
               <div class="detail-card">
                 <h3 class="detail-card-title">Semua topik penelitian</h3>
                 <p class="detail-description" style="margin-bottom:16px;">
@@ -1248,20 +1324,22 @@ function renderDetailPage(conf: Conference): string {
             </div>
 
             <!-- FEES TAB -->
-            <div class="tab-panel" id="panel-fees">
+            <div class="tab-panel ${detailActiveTab === 'fees' ? 'active' : ''}" id="panel-fees">
               <div class="detail-card">
                 <h3 class="detail-card-title">Biaya registrasi</h3>
-                <table class="fees-table">
-                  <thead>
-                    <tr>
-                      <th>Kategori</th>
-                      <th>Early Bird</th>
-                      <th>Regular</th>
-                      <th>On-Site</th>
-                    </tr>
-                  </thead>
-                  <tbody>${feesRowsHTML}</tbody>
-                </table>
+                <div class="table-responsive-wrap">
+                  <table class="fees-table">
+                    <thead>
+                      <tr>
+                        <th>Kategori</th>
+                        <th>Early Bird</th>
+                        <th>Regular</th>
+                        <th>On-Site</th>
+                      </tr>
+                    </thead>
+                    <tbody>${feesRowsHTML}</tbody>
+                  </table>
+                </div>
                 <p class="text-xs text-muted" style="margin-top:12px;">
                   * Harga belum termasuk PPN 11%. Pembayaran dapat dilakukan melalui transfer bank atau kartu kredit.
                 </p>
@@ -1269,7 +1347,7 @@ function renderDetailPage(conf: Conference): string {
             </div>
 
             <!-- TIMELINE TAB -->
-            <div class="tab-panel" id="panel-timeline">
+            <div class="tab-panel ${detailActiveTab === 'timeline' ? 'active' : ''}" id="panel-timeline">
               <div class="detail-card">
                 <h3 class="detail-card-title">Timeline konferensi</h3>
                 <div class="detail-timeline">${timelineDetailHTML}</div>
@@ -1277,7 +1355,7 @@ function renderDetailPage(conf: Conference): string {
             </div>
 
             <!-- CFP & KETENTUAN TAB -->
-            <div class="tab-panel" id="panel-cfp">
+            <div class="tab-panel ${detailActiveTab === 'cfp' ? 'active' : ''}" id="panel-cfp">
               <div class="detail-card">
                 <h3 class="detail-card-title">Call for Paper (CFP)</h3>
                 <p class="detail-description" style="margin-bottom:14px;">${conf.cfpSummary}</p>
@@ -1291,10 +1369,11 @@ function renderDetailPage(conf: Conference): string {
             </div>
 
             <!-- JADWAL SESI TAB -->
-            <div class="tab-panel" id="panel-jadwal">
+            <div class="tab-panel ${detailActiveTab === 'jadwal' ? 'active' : ''}" id="panel-jadwal">
               <div class="detail-card">
                 <h3 class="detail-card-title">Jadwal Presentasi &amp; Sesi (${conf.shortName})</h3>
-                <table class="fees-table">
+                <div class="table-responsive-wrap">
+                  <table class="fees-table">
                   <thead>
                     <tr>
                       <th>ID</th>
@@ -1331,7 +1410,8 @@ function renderDetailPage(conf: Conference): string {
                         : `<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:20px;">Jadwal sesi presentasi untuk konferensi ini belum tersedia.</td></tr>`
                     }
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -2142,8 +2222,9 @@ function renderDashboardPage(): string {
 
   return `
   <div class="dashboard-container">
+    <div class="mobile-drawer-backdrop ${mobileMenuOpen ? 'open' : ''}" id="dash-mobile-backdrop"></div>
     <!-- SIDEBAR -->
-    <aside class="dash-sidebar">
+    <aside class="dash-sidebar ${mobileMenuOpen ? 'mobile-open' : ''}" id="dash-sidebar">
       <div class="dash-brand" id="dash-logo-home" title="Kembali ke Beranda">
         <div class="dash-brand-icon">P</div>
         PubDesk
@@ -2185,9 +2266,14 @@ function renderDashboardPage(): string {
     <main class="dash-main">
       <!-- TOPBAR -->
       <header class="dash-topbar">
-        <div class="dash-topbar-title">
-          <h1>${pageTitle}</h1>
-          <p>${pageSubtitle}</p>
+        <div class="dash-topbar-left">
+          <button type="button" class="mobile-menu-btn" id="btn-dash-mobile-menu" aria-label="Buka menu dashboard">
+            ${icons.menu}
+          </button>
+          <div class="dash-topbar-title">
+            <h1>${pageTitle}</h1>
+            <p>${pageSubtitle}</p>
+          </div>
         </div>
         <div class="dash-topbar-actions">
           <button class="dash-icon-btn" id="dash-bell-btn" title="Notifikasi">
@@ -2361,12 +2447,12 @@ function renderModal(): string {
           <button class="modal-close" id="modal-btn-close">&times;</button>
         </div>
         <div style="border:1.5px solid #cbd5e1; border-radius:10px; padding:22px; background:#ffffff; color:#0f172a; line-height:1.65;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #0f172a; padding-bottom:10px; margin-bottom:14px; gap:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; border-bottom:2px solid #0f172a; padding-bottom:10px; margin-bottom:14px; gap:12px;">
             <div>
               <div style="font-size:16px; font-weight:800;">${confObj?.title || sub.conference}</div>
               <div style="font-size:12px; color:#475569;">${confObj?.dates || '2026'} • ${confObj?.location || 'PubDesk Conference Portal'}</div>
             </div>
-            <div style="text-align:right; font-size:12px; color:#475569; white-space:nowrap;">
+            <div class="loa-meta-right" style="text-align:right; font-size:12px; color:#475569;">
               <div><strong>No:</strong> LoA/${sub.conference.replace(/\s+/g, '')}/${sub.paperId}</div>
               <div><strong>Status:</strong> ${sub.status}</div>
             </div>
@@ -2435,10 +2521,14 @@ function renderModal(): string {
 // NAVIGATION & CONTROLLER
 // ─────────────────────────────────────────
 function navigateTo(page: PageType, confId?: string) {
+  mobileMenuOpen = false
   currentPage = page
   if (page === 'detail' && confId) {
     const conf = conferences.find((c) => c.id === confId)
-    if (conf) currentConf = conf
+    if (conf) {
+      if (currentConf.id !== conf.id) detailActiveTab = 'overview'
+      currentConf = conf
+    }
   }
   activeModal = null
   renderApp()
@@ -2447,6 +2537,7 @@ function navigateTo(page: PageType, confId?: string) {
 
 function renderApp() {
   applyExternalAdminSync()
+  saveMainViewState()
   let html = ''
 
   if (currentPage === 'home') {
@@ -2470,6 +2561,26 @@ function renderApp() {
 // EVENT LISTENERS & LOGIC
 // ─────────────────────────────────────────
 function attachEventListeners() {
+  // Mobile Navigation & Dashboard Drawer toggles (DOM class toggle preserves active form input)
+  document.getElementById('btn-mobile-nav-toggle')?.addEventListener('click', () => {
+    mobileMenuOpen = !mobileMenuOpen
+    document.getElementById('navbar-menu-collapse')?.classList.toggle('open', mobileMenuOpen)
+    document.getElementById('btn-mobile-nav-toggle')?.setAttribute('aria-expanded', mobileMenuOpen ? 'true' : 'false')
+  })
+
+  const closeDashDrawer = () => {
+    mobileMenuOpen = false
+    document.getElementById('dash-sidebar')?.classList.remove('mobile-open')
+    document.getElementById('dash-mobile-backdrop')?.classList.remove('open')
+  }
+
+  document.getElementById('btn-dash-mobile-menu')?.addEventListener('click', () => {
+    mobileMenuOpen = !mobileMenuOpen
+    document.getElementById('dash-sidebar')?.classList.toggle('mobile-open', mobileMenuOpen)
+    document.getElementById('dash-mobile-backdrop')?.classList.toggle('open', mobileMenuOpen)
+  })
+  document.getElementById('dash-mobile-backdrop')?.addEventListener('click', closeDashDrawer)
+
   // Brand Logo Click -> Beranda
   document.getElementById('nav-brand')?.addEventListener('click', () => navigateTo('home'))
   document.getElementById('dash-logo-home')?.addEventListener('click', () => navigateTo('home'))
@@ -2489,6 +2600,9 @@ function attachEventListeners() {
     e.preventDefault()
     if (currentPage !== 'home') {
       navigateTo('home')
+    } else {
+      mobileMenuOpen = false
+      document.getElementById('navbar-menu-collapse')?.classList.remove('open')
     }
     setTimeout(() => {
       document.getElementById('conference-grid')?.scrollIntoView({ behavior: 'smooth' })
@@ -2496,6 +2610,7 @@ function attachEventListeners() {
   })
   document.getElementById('nav-tentang')?.addEventListener('click', (e) => {
     e.preventDefault()
+    mobileMenuOpen = false
     activeModal = 'about'
     renderApp()
   })
@@ -2578,6 +2693,8 @@ function attachEventListeners() {
     tab.addEventListener('click', () => {
       const tabName = tab.dataset.tab
       if (!tabName) return
+      detailActiveTab = tabName
+      saveMainViewState()
       document.querySelectorAll('.detail-tab').forEach((t) => t.classList.remove('active'))
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'))
       tab.classList.add('active')
@@ -2744,11 +2861,13 @@ function attachEventListeners() {
 
   // Dashboard Sidebar Menu
   document.getElementById('menu-dash')?.addEventListener('click', () => {
+    mobileMenuOpen = false
     authorCurrentView = 'dashboard'
     activeModal = null
     renderApp()
   })
   document.getElementById('menu-registrations')?.addEventListener('click', () => {
+    mobileMenuOpen = false
     authorCurrentView = 'registrations'
     activeModal = null
     renderApp()
@@ -2765,23 +2884,27 @@ function attachEventListeners() {
     })
   })
   document.getElementById('menu-submissions')?.addEventListener('click', () => {
+    mobileMenuOpen = false
     authorCurrentView = 'my-submissions'
     activeModal = null
     renderApp()
   })
   document.getElementById('menu-submit-paper')?.addEventListener('click', () => {
+    mobileMenuOpen = false
     authorCurrentView = 'submit-paper'
     activeModal = null
     renderApp()
   })
   document.getElementById('menu-profile')?.addEventListener('click', () => {
+    mobileMenuOpen = false
     activeModal = 'profile'
     renderApp()
   })
   document.getElementById('menu-logout')?.addEventListener('click', () => {
+    mobileMenuOpen = false
     if (confirm('Apakah Anda yakin ingin keluar dari dashboard?')) {
       currentUser = null
-      showToast('Anda telah logout.')
+      showToast('Anda telah berhasil logout.')
       navigateTo('home')
     }
   })
@@ -3227,5 +3350,6 @@ if (window.location.hash === '#reviewer' || window.location.search.includes('rev
   authorCurrentView = 'my-submissions'
   renderApp()
 } else {
+  restoreMainViewState()
   renderApp()
 }
