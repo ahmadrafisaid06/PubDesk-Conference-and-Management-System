@@ -1,4 +1,5 @@
 import './style.css'
+import { apiRequest, apiSafeGet, apiUploadPdf } from './api'
 
 // ─────────────────────────────────────────
 // TYPES & DATA INTERFACES
@@ -121,378 +122,34 @@ interface ActivityItem {
 }
 
 // ─────────────────────────────────────────
-// DATABASE & INITIAL STATE
+// RUNTIME STATE (HYDRATED FROM SQLITE API)
 // ─────────────────────────────────────────
-const usersDB: User[] = [
-  { name: 'Rina Ahmad', email: 'rina@email.com', institution: 'Universitas Indonesia', password: 'password123', role: 'author' },
-  { name: 'Dr. Budi Santoso', email: 'budi.santoso@univ.ac.id', institution: 'Institut Teknologi Sepuluh Nopember', password: 'password123', role: 'reviewer' },
-  { name: 'Admin PubDesk', email: 'admin@pubdesk.org', institution: 'Sekretariat PubDesk', password: 'password123', role: 'admin' },
-]
+const emptyConferencePlaceholder: Conference = {
+  id: 'loading',
+  title: 'Memuat data konferensi...',
+  shortName: 'PubDesk',
+  tagline: '',
+  location: '-',
+  dates: '-',
+  dateRange: '-',
+  colorFrom: '#dbeafe',
+  colorTo: '#eff6ff',
+  description: '',
+  topics: [],
+  fees: [],
+  deadlines: [],
+  timeline: [],
+  registrationOpen: true,
+  cfpSummary: '',
+  cfpRequirements: [],
+  registrationTerms: [],
+}
 
-const registrationsDB: SeminarRegistration[] = [
-  {
-    id: 'REG-001',
-    conferenceId: 'icti2026',
-    conferenceShortName: 'ICTI 2026',
-    userEmail: 'rina@email.com',
-    userName: 'Rina Ahmad',
-    institution: 'Universitas Indonesia',
-    category: 'Akademisi',
-    participationType: 'Presenter',
-    phone: '081234567890',
-    feeAmount: 'Rp 1.200.000',
-    registeredAt: '10 Okt 2026',
-    status: 'Terdaftar',
-  },
-]
-
-const authorNotificationsDB: AuthorNotification[] = [
-  {
-    id: 'an1',
-    userEmail: 'rina@email.com',
-    title: 'Keputusan Review PD-1031: Revision Required',
-    message: 'Dua reviewer telah menyelesaikan penilaian. Mohon unggah dokumen revisi sebelum 30 Okt 2026.',
-    time: 'Kemarin, 15:30',
-    read: false,
-  },
-  {
-    id: 'an2',
-    userEmail: 'rina@email.com',
-    title: 'Selamat! Paper PD-1038 Diterima (Accepted)',
-    message: 'Makalah Anda diterima pada ICTI 2026. Silakan unggah dokumen Camera Ready Paper.',
-    time: '29 Okt 2026',
-    read: false,
-  },
-]
-
-const submissionsDB: Submission[] = [
-  {
-    id: 's1',
-    paperId: 'PD-1042',
-    title: 'AI untuk Deteksi Dini Penyakit',
-    authors: 'Rina Ahmad, Dimas Putra',
-    authorEmail: 'rina@email.com',
-    affiliation: 'Universitas Indonesia',
-    category: 'Artificial Intelligence',
-    conference: 'ICTI 2026',
-    status: 'Under Review',
-    submittedAt: '20 Okt 2026',
-    abstract: 'Penelitian ini mengembangkan model kecerdasan buatan berbasis deep learning untuk mendeteksi dini penyakit dari citra medis dengan tingkat akurasi tinggi.',
-    keywords: 'artificial intelligence, healthcare',
-    manuscriptFile: 'manuscript_PD1042.pdf',
-    reviewerNotes: [
-      {
-        reviewer: 'Catatan reviewer',
-        note: 'Metodologi sudah relevan, namun penulis perlu memperjelas sumber dataset, menambahkan evaluasi pembanding, dan memperbaiki format sitasi.'
-      },
-      {
-        reviewer: 'Reviewer 2',
-        note: 'Hasil eksperimen menjanjikan. Mohon sertakan pembahasan keterbatasan model dan validasi eksternal.'
-      }
-    ],
-    revisionDeadline: '30 Okt 2026',
-    publicationInfo: {
-      proceedings: 'ICTI 2026',
-      isbn: '978-602-456-789-0',
-      doi: 'Segera tersedia',
-      deadline: '6 Nov 2026'
-    }
-  },
-  {
-    id: 's2',
-    paperId: 'PD-1038',
-    title: 'Sistem Informasi Desa Cerdas Berbasis Cloud',
-    authors: 'Rina Ahmad, Dimas Putra',
-    authorEmail: 'rina@email.com',
-    affiliation: 'Universitas Indonesia',
-    category: 'Information Systems',
-    conference: 'ICTI 2026',
-    status: 'Accepted',
-    submittedAt: '18 Okt 2026',
-    abstract: 'Implementasi arsitektur komputasi awan untuk tata kelola layanan informasi desa cerdas dan integrasi kependudukan terpadu.',
-    keywords: 'smart village, cloud computing',
-    manuscriptFile: 'manuscript_PD1038.pdf',
-    publicationInfo: {
-      proceedings: 'ICTI 2026',
-      isbn: '978-602-456-789-0',
-      doi: 'Segera tersedia',
-      deadline: '6 Nov 2026'
-    }
-  },
-  {
-    id: 's3',
-    paperId: 'PD-1031',
-    title: 'Keamanan Data pada IoT',
-    authors: 'Rina Ahmad, Dimas Putra',
-    authorEmail: 'rina@email.com',
-    affiliation: 'Universitas Indonesia',
-    category: 'Cyber Security',
-    conference: 'ICTI 2026',
-    status: 'Revision Required',
-    submittedAt: '16 Okt 2026',
-    abstract: 'Analisis protokol enkripsi ringan untuk perlindungan privasi dan keamanan data pada perangkat IoT berdaya rendah.',
-    keywords: 'iot security, encryption',
-    manuscriptFile: 'manuscript_PD1031.pdf',
-    reviewerNotes: [
-      {
-        reviewer: 'Reviewer 1',
-        originalitas: 4,
-        metodologi: 4,
-        kejelasan: 3,
-        rekomendasi: 'Minor Revision',
-        note: 'Metodologi sudah relevan, namun penulis perlu memperjelas sumber dataset, menambahkan evaluasi pembanding, dan memperbaiki format sitasi.'
-      },
-      {
-        reviewer: 'Reviewer 2',
-        originalitas: 4,
-        metodologi: 3,
-        kejelasan: 4,
-        rekomendasi: 'Major Revision',
-        note: 'Hasil eksperimen menjanjikan. Mohon sertakan pembahasan keterbatasan model dan validasi eksternal.'
-      }
-    ],
-    revisionDeadline: '30 Okt 2026',
-    publicationInfo: {
-      proceedings: 'ICTI 2026',
-      isbn: '978-602-456-789-0',
-      doi: 'Segera tersedia',
-      deadline: '6 Nov 2026'
-    }
-  },
-  {
-    id: 's4',
-    paperId: 'PD-1026',
-    title: 'Model Pembelajaran Adaptif Berbasis AI',
-    authors: 'Rina Ahmad, Dimas Putra',
-    authorEmail: 'rina@email.com',
-    affiliation: 'Universitas Indonesia',
-    category: 'Artificial Intelligence',
-    conference: 'ICTI 2026',
-    status: 'Submitted',
-    submittedAt: '14 Okt 2026',
-    abstract: 'Penerapan algoritma machine learning untuk memetakan jalur belajar personal bagi mahasiswa.',
-    keywords: 'adaptive learning, artificial intelligence',
-    manuscriptFile: 'manuscript_PD1026.pdf',
-    publicationInfo: {
-      proceedings: 'ICTI 2026',
-      isbn: '978-602-456-789-0',
-      doi: 'Segera tersedia',
-      deadline: '6 Nov 2026'
-    }
-  }
-]
-
-const activityLogDB: ActivityItem[] = [
-  { id: 'a1', title: 'Paper berhasil dikirim', time: 'Hari ini, 09:42' },
-  { id: 'a2', title: 'Reviewer memberikan catatan', time: 'Kemarin, 15:30' },
-  { id: 'a3', title: 'Batas revisi diperbaharui', time: '12 Okt, 11:05' },
-]
-
-const conferences: Conference[] = [
-  {
-    id: 'icti2026',
-    title: 'International Conference on Technology and Innovation 2026',
-    shortName: 'ICTI 2026',
-    tagline: 'Beyond Ideas, shaping tomorrow.',
-    location: 'Jakarta Convention Center',
-    dates: '12–14 November 2026',
-    dateRange: 'Jakarta • 12–14 Nov',
-    colorFrom: '#dbeafe',
-    colorTo: '#eff6ff',
-    description:
-      'Konferensi internasional untuk peneliti, praktisi, dan akademisi berbagi inovasi terkini di bidang teknologi dan transformasi digital. ICTI 2026 menghadirkan para pemimpin industri, inovator, dan akademisi dari seluruh penjuru dunia untuk mendiskusikan tren teknologi masa depan.',
-    topics: [
-      'Artificial Intelligence dan Data Science',
-      'Information Systems',
-      'Cyber Security',
-      'Digital Innovation',
-      'Cloud Computing & Edge Intelligence',
-      'Human-Computer Interaction',
-    ],
-    fees: [
-      { category: 'Mahasiswa', earlyBird: 'Rp 500.000', regular: 'Rp 750.000', onSite: 'Rp 900.000' },
-      { category: 'Akademisi', earlyBird: 'Rp 1.200.000', regular: 'Rp 1.500.000', onSite: 'Rp 1.800.000' },
-      { category: 'Profesional', earlyBird: 'Rp 1.800.000', regular: 'Rp 2.200.000', onSite: 'Rp 2.500.000' },
-      { category: 'Pendengar', earlyBird: 'Rp 300.000', regular: 'Rp 400.000', onSite: 'Rp 500.000' },
-    ],
-    deadlines: [
-      { label: 'Batas submission', date: '20 Okt 2026', status: 'urgent' },
-      { label: 'Pengumuman', date: '1 Nov 2026', status: 'soon' },
-      { label: 'Camera ready', date: '6 Nov 2026', status: 'normal' },
-      { label: 'Konferensi', date: '12 Nov 2026', status: 'normal' },
-    ],
-    timeline: [
-      { label: 'Call for Paper', date: '15 Sep 2026', status: 'done' },
-      { label: 'Batas Submit', date: '20 Okt 2026', status: 'active' },
-      { label: 'Review', date: '1 Nov 2026', status: 'upcoming' },
-      { label: 'Konferensi', date: '12 Nov 2026', status: 'upcoming' },
-    ],
-    registrationOpen: true,
-    cfpSummary:
-      'ICTI 2026 mengundang peneliti, akademisi, dan praktisi industri untuk mengirimkan makalah penelitian orisinal yang belum pernah dipublikasikan maupun sedang direview di konferensi atau jurnal lain.',
-    cfpRequirements: [
-      'Makalah ditulis dalam Bahasa Indonesia atau Bahasa Inggris sepanjang 6–8 halaman sesuai template resmi.',
-      'Format dokumen unggahan wajib PDF dengan ukuran maksimal 10 MB.',
-      'Seluruh makalah melewati proses double-blind peer review.',
-      'Makalah yang diterima wajib mengunggah versi Camera Ready untuk diterbitkan dalam prosiding ber-ISBN.',
-    ],
-    registrationTerms: [
-      'Setiap makalah yang diterima wajib memiliki minimal 1 penulis terdaftar sebagai Presenter.',
-      'Biaya registrasi mencakup akses seluruh sesi paralel, e-sertifikat, dan prosiding digital.',
-      'Harga belum termasuk PPN 11%. Pembatalan setelah batas camera-ready tidak dapat dilakukan pengembalian dana.',
-    ],
-  },
-  {
-    id: 'icsd2026',
-    title: 'International Conference on Software Development 2026',
-    shortName: 'ICSD 2026',
-    tagline: 'Building the future, one line at a time.',
-    location: 'Bandung Convention Hall',
-    dates: '4–6 Desember 2026',
-    dateRange: 'Bandung • 4–6 Des',
-    colorFrom: '#dcfce7',
-    colorTo: '#f0fdf4',
-    description:
-      'Forum utama untuk insinyur perangkat lunak, arsitek sistem, dan peneliti bertukar pengalaman dalam metode pengembangan modern, DevOps, arsitektur microservices, dan keandalan sistem berskala besar.',
-    topics: [
-      'Software Architecture & Microservices',
-      'DevOps & Continuous Delivery',
-      'Software Quality & Testing',
-      'Agile & Modern Engineering Practices',
-      'Open Source Ecosystems',
-      'Cloud Native Applications',
-    ],
-    fees: [
-      { category: 'Mahasiswa', earlyBird: 'Rp 450.000', regular: 'Rp 650.000', onSite: 'Rp 800.000' },
-      { category: 'Akademisi', earlyBird: 'Rp 1.000.000', regular: 'Rp 1.300.000', onSite: 'Rp 1.600.000' },
-      { category: 'Profesional', earlyBird: 'Rp 1.600.000', regular: 'Rp 2.000.000', onSite: 'Rp 2.300.000' },
-      { category: 'Pendengar', earlyBird: 'Rp 250.000', regular: 'Rp 350.000', onSite: 'Rp 450.000' },
-    ],
-    deadlines: [
-      { label: 'Batas submission', date: '5 Nov 2026', status: 'soon' },
-      { label: 'Pengumuman', date: '20 Nov 2026', status: 'normal' },
-      { label: 'Camera ready', date: '1 Des 2026', status: 'normal' },
-      { label: 'Konferensi', date: '4 Des 2026', status: 'normal' },
-    ],
-    timeline: [
-      { label: 'Call for Paper', date: '20 Sep 2026', status: 'done' },
-      { label: 'Batas Submit', date: '5 Nov 2026', status: 'active' },
-      { label: 'Review', date: '20 Nov 2026', status: 'upcoming' },
-      { label: 'Konferensi', date: '4 Des 2026', status: 'upcoming' },
-    ],
-    registrationOpen: true,
-    cfpSummary:
-      'ICSD 2026 membuka Call for Paper untuk studi kasus industri, penelitian empiris, serta inovasi metode rekayasa perangkat lunak modern.',
-    cfpRequirements: [
-      'Panjang naskah 5–8 halaman format PDF (maksimal 10 MB).',
-      'Menyertakan abstrak maksimal 250 kata dan 3–5 kata kunci.',
-      'Naskah harus bebas dari plagiarisme (maksimal similarity index 20%).',
-    ],
-    registrationTerms: [
-      'Peserta mahasiswa wajib melampirkan kartu tanda mahasiswa aktif saat verifikasi.',
-      'Satu registrasi Presenter berlaku untuk maksimal 1 makalah.',
-    ],
-  },
-  {
-    id: 'snti2027',
-    title: 'Seminar Nasional Teknologi Informasi 2027',
-    shortName: 'SNTI 2027',
-    tagline: 'Inovasi lokal berdaya saing global.',
-    location: 'Surabaya Grand City',
-    dates: '7–9 Januari 2027',
-    dateRange: 'Surabaya • 7–9 Jan',
-    colorFrom: '#fef9c3',
-    colorTo: '#fefce8',
-    description:
-      'Pertemuan akademisi dan praktisi nasional untuk memaparkan hasil riset terapan di bidang tata kelola TI, e-Government, Smart City, dan transformasi digital UMKM.',
-    topics: [
-      'Smart City & e-Government',
-      'Tata Kelola & Keamanan Sistem Informasi',
-      'Teknologi Finansial & E-Commerce',
-      'Infrastruktur Jaringan & Telekomunikasi',
-      'Sistem Cerdas Pertanian & Maritim',
-      'Pendidikan Berbasis Teknologi',
-    ],
-    fees: [
-      { category: 'Mahasiswa', earlyBird: 'Rp 350.000', regular: 'Rp 500.000', onSite: 'Rp 650.000' },
-      { category: 'Akademisi', earlyBird: 'Rp 750.000', regular: 'Rp 950.000', onSite: 'Rp 1.200.000' },
-      { category: 'Profesional', earlyBird: 'Rp 1.100.000', regular: 'Rp 1.400.000', onSite: 'Rp 1.700.000' },
-      { category: 'Pendengar', earlyBird: 'Rp 200.000', regular: 'Rp 250.000', onSite: 'Rp 300.000' },
-    ],
-    deadlines: [
-      { label: 'Batas submission', date: '15 Nov 2026', status: 'soon' },
-      { label: 'Pengumuman', date: '15 Des 2026', status: 'normal' },
-      { label: 'Camera ready', date: '5 Jan 2027', status: 'normal' },
-      { label: 'Konferensi', date: '7 Jan 2027', status: 'normal' },
-    ],
-    timeline: [
-      { label: 'Call for Paper', date: '1 Okt 2026', status: 'done' },
-      { label: 'Batas Submit', date: '15 Nov 2026', status: 'upcoming' },
-      { label: 'Review', date: '15 Des 2026', status: 'upcoming' },
-      { label: 'Konferensi', date: '7 Jan 2027', status: 'upcoming' },
-    ],
-    registrationOpen: true,
-    cfpSummary:
-      'SNTI 2027 mengundang mahasiswa, dosen, dan praktisi TI di Indonesia untuk mempublikasikan hasil riset terapan tingkat nasional.',
-    cfpRequirements: [
-      'Makalah ditulis dalam Bahasa Indonesia yang baik dan benar (4–6 halaman PDF).',
-      'Wajib menggunakan template prosiding SNTI 2027.',
-    ],
-    registrationTerms: [
-      'Peserta terdaftar akan memperoleh e-sertifikat dan akses prosiding SNTI.',
-      'Kuota peserta luring terbatas sesuai kapasitas ruangan.',
-    ],
-  },
-  {
-    id: 'icai2027',
-    title: 'International Conference on Artificial Intelligence 2027',
-    shortName: 'ICAI 2027',
-    tagline: 'Where intelligence meets innovation.',
-    location: 'Bali International Convention Center',
-    dates: '7–9 Februari 2027',
-    dateRange: 'Bali • 7–9 Feb',
-    colorFrom: '#ede9fe',
-    colorTo: '#faf5ff',
-    description:
-      'ICAI 2027 adalah konferensi internasional terkemuka di bidang kecerdasan buatan yang mengumpulkan para peneliti, insinyur, dan pembuat kebijakan untuk mendiskusikan perkembangan mutakhir dalam AI dan dampaknya terhadap masyarakat.',
-    topics: [
-      'Machine Learning & Deep Learning',
-      'Natural Language Processing',
-      'Computer Vision & Image Processing',
-      'Robotics & Autonomous Systems',
-      'Explainable AI & Ethics',
-      'Generative AI & Large Language Models',
-    ],
-    fees: [
-      { category: 'Mahasiswa', earlyBird: 'Rp 600.000', regular: 'Rp 900.000', onSite: 'Rp 1.100.000' },
-      { category: 'Akademisi', earlyBird: 'Rp 1.500.000', regular: 'Rp 1.800.000', onSite: 'Rp 2.100.000' },
-      { category: 'Profesional', earlyBird: 'Rp 2.200.000', regular: 'Rp 2.700.000', onSite: 'Rp 3.000.000' },
-      { category: 'Pendengar', earlyBird: 'Rp 400.000', regular: 'Rp 550.000', onSite: 'Rp 650.000' },
-    ],
-    deadlines: [
-      { label: 'Batas submission', date: '15 Nov 2026', status: 'normal' },
-      { label: 'Pengumuman', date: '15 Des 2026', status: 'normal' },
-      { label: 'Camera ready', date: '5 Jan 2027', status: 'normal' },
-      { label: 'Konferensi', date: '7 Feb 2027', status: 'normal' },
-    ],
-    timeline: [
-      { label: 'Call for Paper', date: '1 Okt 2026', status: 'done' },
-      { label: 'Batas Submit', date: '15 Nov 2026', status: 'upcoming' },
-      { label: 'Review', date: '15 Des 2026', status: 'upcoming' },
-      { label: 'Konferensi', date: '7 Feb 2027', status: 'upcoming' },
-    ],
-    registrationOpen: false,
-    cfpSummary:
-      'ICAI 2027 memfokuskan publikasi pada riset kecerdasan buatan mutakhir, AI generatif, dan implementasi AI yang bertanggung jawab.',
-    cfpRequirements: [
-      'Naskah lengkap berbahasa Inggris, format PDF maksimal 10 MB.',
-      'Menyertakan deklarasi etika penelitian apabila menggunakan data sensitif.',
-    ],
-    registrationTerms: [
-      'Pendaftaran gelombang saat ini telah ditutup oleh panitia.',
-    ],
-  },
-]
+const registrationsDB: SeminarRegistration[] = []
+const authorNotificationsDB: AuthorNotification[] = []
+const submissionsDB: Submission[] = []
+const activityLogDB: ActivityItem[] = []
+const conferences: Conference[] = []
 
 const publicSessionsDB: {
   id: string
@@ -505,72 +162,18 @@ const publicSessionsDB: {
   paperIds?: string[]
   paperTitles?: string[]
   paperCount: number
-}[] = [
-  { id: 'S-01', conferenceId: 'icti2026', conference: 'ICTI 2026', name: 'AI & Data Science', time: '12 Nov • 09:00', location: 'Ruang A', chair: 'Dr. Budi Santoso', paperIds: [], paperTitles: [], paperCount: 0 },
-  {
-    id: 'S-02',
-    conferenceId: 'icti2026',
-    conference: 'ICTI 2026',
-    name: 'Information Systems',
-    time: '12 Nov • 13:00',
-    location: 'Ruang B',
-    chair: 'Dr. Maya Lestari',
-    paperIds: ['PD-1038', 'PD-1009'],
-    paperTitles: ['PD-1038 — Sistem Informasi Desa Cerdas Berbasis Cloud', 'PD-1009 — Analitik Pembelajaran Berbasis Rekam Jejak Digital Siswa'],
-    paperCount: 2,
-  },
-  { id: 'S-03', conferenceId: 'icti2026', conference: 'ICTI 2026', name: 'Cyber Security', time: '13 Nov • 09:00', location: 'Ruang C', chair: 'Dr. Arif Nugroho', paperIds: [], paperTitles: [], paperCount: 0 },
-  { id: 'S-04', conferenceId: 'icti2026', conference: 'ICTI 2026', name: 'Digital Innovation', time: '13 Nov • 13:00', location: 'Ruang A', chair: 'Dr. Maya Lestari', paperIds: [], paperTitles: [], paperCount: 0 },
-]
+}[] = []
 
-const publishedPapersDB = [
-  {
-    paperId: 'PD-1009',
-    title: 'Analitik Pembelajaran Berbasis Rekam Jejak Digital Siswa',
-    authors: 'Nadia Putri, Bagus Pratama',
-    affiliation: 'Universitas Airlangga',
-    proceedings: 'Prosiding ICTI 2026 • Vol. 1',
-    doi: '10.1109/ICTI.2026.1009',
-    pages: '25–32',
-    status: 'Published',
-  },
-  {
-    paperId: 'PD-1014',
-    title: 'Optimasi Jaringan 5G untuk Komunikasi Kendaraan Otonom',
-    authors: 'Rina Ahmad, Hendra Kusuma',
-    affiliation: 'Universitas Indonesia',
-    proceedings: 'Prosiding ICTI 2026 • Vol. 1',
-    doi: '10.1109/ICTI.2026.1014',
-    pages: '17–24',
-    status: 'Published',
-  },
-]
-
-function getPublicSessions() {
-  try {
-    const raw = localStorage.getItem('pubdesk_admin_sessions_v1')
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed
-    }
-  } catch {
-    // fallback to default
-  }
-  return publicSessionsDB
-}
-
-function getPublishedPapers() {
-  try {
-    const raw = localStorage.getItem('pubdesk_admin_published_v1')
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed)) return parsed
-    }
-  } catch {
-    // fallback to default
-  }
-  return publishedPapersDB
-}
+const publishedPapersDB: {
+  paperId: string
+  title: string
+  authors: string
+  affiliation: string
+  proceedings: string
+  doi: string
+  pages: string
+  status: string
+}[] = []
 
 // ─────────────────────────────────────────
 // SVG ICONS
@@ -672,7 +275,7 @@ let authorCurrentView: AuthorView = 'my-submissions'
 let selectedPaperId: string = 'PD-1042'
 let submissionsSearchQuery: string = ''
 let submissionsStatusFilter: string = 'all'
-let currentConf: Conference = conferences[0]
+let currentConf: Conference = emptyConferencePlaceholder
 let activeModal: 'profile' | 'about' | 'register-seminar' | 'notifications' | 'loa' | null = null
 let postLoginRedirect: AuthorView | 'register-seminar' | null = null
 let authErrorMessage: string = ''
@@ -708,7 +311,6 @@ function saveMainViewState() {
 
 function restoreMainViewState() {
   try {
-    applyExternalAdminSync()
     const raw = sessionStorage.getItem(MAIN_VIEW_STATE_KEY)
     if (!raw) return
     const saved = JSON.parse(raw) as {
@@ -720,19 +322,16 @@ function restoreMainViewState() {
       currentUser?: User | null
     }
     if (saved.currentUser && saved.currentUser.email) {
-      if (!usersDB.some((u) => u.email.toLowerCase() === saved.currentUser!.email.toLowerCase())) {
-        usersDB.push(saved.currentUser)
-      }
       currentUser = saved.currentUser
     }
-    if (saved.currentConfId) {
+    if (saved.currentConfId && saved.currentConfId !== 'loading') {
       const foundConf = conferences.find((c) => c.id === saved.currentConfId)
-      if (foundConf) currentConf = foundConf
+      currentConf = foundConf || { ...emptyConferencePlaceholder, id: saved.currentConfId }
     }
     if (saved.detailActiveTab) {
       detailActiveTab = saved.detailActiveTab
     }
-    if (saved.selectedPaperId && submissionsDB.some((s) => s.paperId === saved.selectedPaperId)) {
+    if (saved.selectedPaperId) {
       selectedPaperId = saved.selectedPaperId
     }
     if (saved.authorCurrentView) {
@@ -775,149 +374,53 @@ function getUserSubmissions(): Submission[] {
 }
 
 function getUserNotifications(): AuthorNotification[] {
-  const email = (currentUser?.email || 'rina@email.com').toLowerCase()
-  let merged = [...authorNotificationsDB]
-  try {
-    const raw = localStorage.getItem('pubdesk_admin_author_notifs_v1')
-    if (raw) {
-      const fromAdmin = JSON.parse(raw) as AuthorNotification[]
-      if (Array.isArray(fromAdmin)) {
-        fromAdmin.forEach((n) => {
-          if (!merged.some((m) => m.id === n.id)) merged.unshift(n)
-        })
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return merged.filter((n) => !n.userEmail || n.userEmail.toLowerCase() === email)
+  const email = (currentUser?.email || '').toLowerCase()
+  return authorNotificationsDB.filter((n) => !n.userEmail || n.userEmail.toLowerCase() === email)
 }
 
-function syncAuthorDataToStorage() {
-  try {
-    localStorage.setItem('pubdesk_author_submissions_v1', JSON.stringify(submissionsDB))
-    localStorage.setItem('pubdesk_author_registrations_v1', JSON.stringify(registrationsDB))
-  } catch {
-    // ignore
+async function hydratePublicFromApi() {
+  const data = await apiSafeGet<{
+    conferences: Conference[]
+    sessions: typeof publicSessionsDB
+    published: typeof publishedPapersDB
+  }>('/api/public/bootstrap')
+  if (!data) return
+  if (Array.isArray(data.conferences) && data.conferences.length > 0) {
+    conferences.splice(0, conferences.length, ...data.conferences)
+    const refreshed = conferences.find((c) => c.id === currentConf.id)
+    currentConf = refreshed || conferences[0]
+  }
+  if (Array.isArray(data.sessions)) {
+    publicSessionsDB.splice(0, publicSessionsDB.length, ...data.sessions)
+  }
+  if (Array.isArray(data.published)) {
+    publishedPapersDB.splice(0, publishedPapersDB.length, ...data.published)
+  }
+  if (currentPage === 'home' || currentPage === 'detail') {
+    renderApp()
   }
 }
 
-function applyExternalAdminSync() {
-  try {
-    const rawConfs = localStorage.getItem('pubdesk_admin_conferences_v1')
-    if (rawConfs) {
-      const adminConfs = JSON.parse(rawConfs) as Array<{
-        id: string
-        shortName: string
-        title: string
-        tagline?: string
-        location: string
-        dates: string
-        dateRange?: string
-        deadline: string
-        announcementDate?: string
-        cameraReadyDate?: string
-        conferenceStartDate?: string
-        description: string
-        topics?: string[]
-        cfpSummary?: string
-        cfpRequirements?: string[]
-        registrationTerms: string[]
-        fees?: { category: string; earlyBird: string; regular: string; onSite: string }[]
-        timeline?: { label: string; date: string; status: 'done' | 'active' | 'upcoming' }[]
-        registrationOpen: boolean
-      }>
-      if (Array.isArray(adminConfs)) {
-        adminConfs.forEach((ac) => {
-          const existing = conferences.find((c) => c.id === ac.id)
-          if (existing) {
-            existing.shortName = ac.shortName
-            existing.title = ac.title
-            if (ac.tagline) existing.tagline = ac.tagline
-            existing.location = ac.location
-            existing.dates = ac.dates
-            if (ac.dateRange) existing.dateRange = ac.dateRange
-            existing.description = ac.description
-            existing.registrationOpen = ac.registrationOpen
-            if (ac.topics?.length) existing.topics = ac.topics
-            if (ac.cfpSummary) existing.cfpSummary = ac.cfpSummary
-            if (ac.cfpRequirements?.length) existing.cfpRequirements = ac.cfpRequirements
-            if (ac.registrationTerms?.length) existing.registrationTerms = ac.registrationTerms
-            if (ac.fees?.length) existing.fees = ac.fees
-            if (ac.timeline?.length) existing.timeline = ac.timeline
-            if (existing.deadlines[0]) existing.deadlines[0].date = ac.deadline
-            if (existing.deadlines[1] && ac.announcementDate) existing.deadlines[1].date = ac.announcementDate
-            if (existing.deadlines[2] && ac.cameraReadyDate) existing.deadlines[2].date = ac.cameraReadyDate
-            if (existing.deadlines[3] && ac.conferenceStartDate) existing.deadlines[3].date = ac.conferenceStartDate
-          } else {
-            conferences.push({
-              id: ac.id,
-              shortName: ac.shortName,
-              title: ac.title,
-              tagline: ac.tagline || 'Advancing research and academic collaboration.',
-              location: ac.location,
-              dates: ac.dates,
-              dateRange: ac.dateRange || `${ac.location.split(' ')[0]} • ${ac.dates}`,
-              colorFrom: '#dbeafe',
-              colorTo: '#eff6ff',
-              description: ac.description,
-              topics: ac.topics?.length ? ac.topics : ['Technology & Innovation'],
-              fees: ac.fees?.length
-                ? ac.fees
-                : [
-                    { category: 'Mahasiswa', earlyBird: 'Rp 450.000', regular: 'Rp 650.000', onSite: 'Rp 800.000' },
-                    { category: 'Akademisi', earlyBird: 'Rp 1.000.000', regular: 'Rp 1.300.000', onSite: 'Rp 1.600.000' },
-                    { category: 'Profesional', earlyBird: 'Rp 1.500.000', regular: 'Rp 1.900.000', onSite: 'Rp 2.200.000' },
-                    { category: 'Pendengar', earlyBird: 'Rp 250.000', regular: 'Rp 350.000', onSite: 'Rp 450.000' },
-                  ],
-              deadlines: [
-                { label: 'Batas submission', date: ac.deadline, status: 'soon' },
-                { label: 'Pengumuman', date: ac.announcementDate || '1 Des 2026', status: 'normal' },
-                { label: 'Camera ready', date: ac.cameraReadyDate || '10 Des 2026', status: 'normal' },
-                { label: 'Konferensi', date: ac.conferenceStartDate || ac.dates, status: 'normal' },
-              ],
-              timeline: ac.timeline?.length
-                ? ac.timeline
-                : [
-                    { label: 'Call for Paper', date: 'Hari ini', status: 'done' },
-                    { label: 'Batas Submit', date: ac.deadline, status: 'active' },
-                    { label: 'Review', date: ac.announcementDate || '1 Des 2026', status: 'upcoming' },
-                    { label: 'Konferensi', date: ac.conferenceStartDate || ac.dates, status: 'upcoming' },
-                  ],
-              registrationOpen: ac.registrationOpen,
-              cfpSummary: ac.cfpSummary || `${ac.shortName} mengundang peneliti dan akademisi untuk mempublikasikan karya ilmiah.`,
-              cfpRequirements: ac.cfpRequirements?.length ? ac.cfpRequirements : ['Format PDF maksimal 10 MB sesuai template resmi.'],
-              registrationTerms: ac.registrationTerms?.length ? ac.registrationTerms : ['Peserta wajib mendaftar sebelum batas waktu.'],
-            })
-          }
-        })
-      }
+async function hydrateAuthorFromApi(email: string) {
+  const data = await apiSafeGet<{
+    submissions: Submission[]
+    registrations: SeminarRegistration[]
+    notifications: AuthorNotification[]
+  }>(`/api/author/bootstrap?email=${encodeURIComponent(email)}`)
+  if (!data) return
+  if (Array.isArray(data.submissions)) {
+    submissionsDB.splice(0, submissionsDB.length, ...data.submissions)
+    if (submissionsDB.length > 0 && !submissionsDB.some((s) => s.paperId === selectedPaperId)) {
+      selectedPaperId = submissionsDB[0].paperId
     }
-
-    const rawDecs = localStorage.getItem('pubdesk_admin_decisions_v1')
-    if (rawDecs) {
-      const decs = JSON.parse(rawDecs) as Record<
-        string,
-        {
-          status: PaperStatus
-          decisionNotes?: string
-          revisionDeadline?: string
-          decisionHistory?: DecisionHistoryEntry[]
-        }
-      >
-      submissionsDB.forEach((s) => {
-        const d = decs[s.paperId]
-        if (d) {
-          s.status = d.status
-          if (d.decisionNotes) s.decisionNotes = d.decisionNotes
-          if (d.revisionDeadline) s.revisionDeadline = d.revisionDeadline
-          if (Array.isArray(d.decisionHistory)) s.decisionHistory = d.decisionHistory
-        }
-      })
-    }
-  } catch {
-    // ignore
   }
+  if (Array.isArray(data.registrations)) {
+    registrationsDB.splice(0, registrationsDB.length, ...data.registrations)
+  }
+  if (Array.isArray(data.notifications)) {
+    authorNotificationsDB.splice(0, authorNotificationsDB.length, ...data.notifications)
+  }
+  renderApp()
 }
 
 function validatePdfFile(file: File | null | undefined): string | null {
@@ -1052,12 +555,15 @@ function renderHomepage(): string {
     )
     .join('')
 
-  const timelineSteps = [
-    { num: 1, label: 'Call for Paper', date: '12 Sep', isDone: true },
-    { num: 2, label: 'Batas Submit', date: '20 Okt', isDone: false },
-    { num: 3, label: 'Review', date: '1 Nov', isDone: false },
-    { num: 4, label: 'Konferensi', date: '12 Nov', isDone: false },
-  ]
+  const timelineSteps =
+    conferences[0]?.timeline?.length
+      ? conferences[0].timeline.map((step, idx) => ({
+          num: idx + 1,
+          label: step.label,
+          date: step.date,
+          isDone: step.status === 'done' || step.status === 'active',
+        }))
+      : []
 
   const timelineHTML = timelineSteps
     .map(
@@ -1105,7 +611,7 @@ function renderHomepage(): string {
             </a>
           </div>
           <div class="conference-grid" id="conference-grid">
-            ${confCards}
+            ${confCards || '<div style="grid-column:1/-1; color:#64748b; font-size:14px;">Memuat data konferensi dari server...</div>'}
           </div>
         </div>
 
@@ -1125,7 +631,7 @@ function renderHomepage(): string {
             <h2 class="section-title">Jadwal presentasi konferensi</h2>
           </div>
           <div class="public-section-grid">
-            ${getPublicSessions()
+            ${publicSessionsDB
               .map(
                 (ses) => {
                   const titles = Array.isArray(ses.paperTitles) ? ses.paperTitles : []
@@ -1159,7 +665,7 @@ function renderHomepage(): string {
             <h2 class="section-title">Publikasi &amp; Prosiding</h2>
           </div>
           <div class="public-section-grid">
-            ${getPublishedPapers()
+            ${publishedPapersDB
               .map(
                 (pub) => `
               <div class="public-info-card">
@@ -1385,8 +891,8 @@ function renderDetailPage(conf: Conference): string {
                   </thead>
                   <tbody>
                     ${
-                      getPublicSessions().filter((s) => s.conferenceId === conf.id).length > 0
-                        ? getPublicSessions()
+                      publicSessionsDB.filter((s) => s.conferenceId === conf.id).length > 0
+                        ? publicSessionsDB
                             .filter((s) => s.conferenceId === conf.id)
                             .map((s) => {
                               const titles = Array.isArray(s.paperTitles) ? s.paperTitles : []
@@ -1459,11 +965,11 @@ function renderLoginPage(): string {
       <form class="auth-form" id="form-login">
         <div class="auth-field">
           <label class="auth-label">Email address</label>
-          <input type="email" class="auth-input" id="login-email" placeholder="nama@email.com" value="rina@email.com" required />
+          <input type="email" class="auth-input" id="login-email" placeholder="nama@email.com" required />
         </div>
         <div class="auth-field">
           <label class="auth-label">Password</label>
-          <input type="password" class="auth-input" id="login-password" placeholder="Masukkan password" value="password123" required />
+          <input type="password" class="auth-input" id="login-password" placeholder="Masukkan password" required />
         </div>
         <div class="auth-row-options">
           <label class="auth-checkbox-label">
@@ -1657,7 +1163,7 @@ function renderDashboardOverview(userName: string): string {
 // RENDER: REGISTRASI SEMINAR VIEW (AUTHOR)
 // ─────────────────────────────────────────
 function renderAuthorRegistrationsView(): string {
-  const userEmail = (currentUser?.email || 'rina@email.com').toLowerCase()
+  const userEmail = (currentUser?.email || '').toLowerCase()
   const myRegs = registrationsDB.filter((r) => r.userEmail.toLowerCase() === userEmail)
 
   const myRegRows = myRegs.length
@@ -1922,6 +1428,19 @@ function renderMySubmissionsView(): string {
 // ─────────────────────────────────────────
 function renderReviewDetailView(): string {
   const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[0]
+  if (!sub) {
+    return `
+    <div class="author-page-container">
+      <div style="margin-bottom: 16px;">
+        <button class="author-btn-back" id="btn-back-to-submissions">
+          ${icons.arrowLeft} Kembali ke My Submissions
+        </button>
+      </div>
+      <div class="author-white-card">
+        <p style="color:#64748b; font-size:13.5px;">Memuat detail makalah dari database...</p>
+      </div>
+    </div>`
+  }
   const badgeClass = getPaperStatusBadgeClass(sub.status)
 
   const notesHtml = sub.reviewerNotes && sub.reviewerNotes.length > 0
@@ -2071,7 +1590,20 @@ function renderReviewDetailView(): string {
 // RENDER: FINAL PAPER VIEW 
 // ─────────────────────────────────────────
 function renderFinalPaperView(): string {
-  const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[1]
+  const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[0]
+  if (!sub) {
+    return `
+    <div class="author-page-container">
+      <div style="margin-bottom: 16px;">
+        <button class="author-btn-back" id="btn-back-to-submissions">
+          ${icons.arrowLeft} Kembali ke My Submissions
+        </button>
+      </div>
+      <div class="author-white-card">
+        <p style="color:#64748b; font-size:13.5px;">Memuat data final paper dari database...</p>
+      </div>
+    </div>`
+  }
   const badgeClass = getPaperStatusBadgeClass(sub.status)
   const isFinalReceived = sub.status === 'Camera Ready' || sub.status === 'Published'
 
@@ -2300,7 +1832,7 @@ function renderModal(): string {
   if (!activeModal) return ''
 
   if (activeModal === 'profile') {
-    const u = currentUser || { name: 'Rina Ahmad', email: 'rina@email.com', role: 'author' }
+    const u = currentUser || { name: '', email: '', institution: '', role: 'author' as const }
     return `
     <div class="modal-overlay" id="modal-container">
       <div class="modal-content" style="max-width:440px;">
@@ -2438,6 +1970,7 @@ function renderModal(): string {
 
   if (activeModal === 'loa') {
     const sub = submissionsDB.find((s) => s.paperId === selectedPaperId) || submissionsDB[0]
+    if (!sub) return ''
     const confObj = conferences.find((c) => c.shortName === sub.conference)
     return `
     <div class="modal-overlay" id="modal-container">
@@ -2536,7 +2069,6 @@ function navigateTo(page: PageType, confId?: string) {
 }
 
 function renderApp() {
-  applyExternalAdminSync()
   saveMainViewState()
   let html = ''
 
@@ -2711,7 +2243,7 @@ function attachEventListeners() {
 
   // Auth: Submit Login Form
   const formLogin = document.getElementById('form-login') as HTMLFormElement | null
-  formLogin?.addEventListener('submit', (e) => {
+  formLogin?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const email = (document.getElementById('login-email') as HTMLInputElement)?.value.trim()
     const password = (document.getElementById('login-password') as HTMLInputElement)?.value
@@ -2722,19 +2254,20 @@ function attachEventListeners() {
       return
     }
 
-    const matchedUser = usersDB.find((u) => u.email.toLowerCase() === email.toLowerCase())
-    if (!matchedUser) {
-      authErrorMessage = 'Email tidak terdaftar. Silakan periksa kembali atau daftar akun baru.'
-      renderApp()
-      return
-    }
-    if (matchedUser.password !== password) {
-      authErrorMessage = 'Password yang Anda masukkan salah.'
+    let loggedInUser: User | null = null
+    try {
+      const resp = await apiRequest<{ user: User }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      })
+      loggedInUser = resp.user
+    } catch (err) {
+      authErrorMessage = err instanceof Error ? err.message : 'Gagal login. Pastikan server backend aktif.'
       renderApp()
       return
     }
 
-    currentUser = matchedUser
+    currentUser = loggedInUser
     authErrorMessage = ''
     if (currentUser.role === 'reviewer') {
       window.location.href = '/reviewer.html'
@@ -2745,6 +2278,7 @@ function attachEventListeners() {
       return
     }
 
+    await hydrateAuthorFromApi(currentUser.email)
     showToast(`Selamat datang kembali, ${currentUser.name}!`)
     if (postLoginRedirect === 'register-seminar') {
       postLoginRedirect = null
@@ -2764,7 +2298,7 @@ function attachEventListeners() {
 
   // Auth: Submit Register Form
   const formRegister = document.getElementById('form-register') as HTMLFormElement | null
-  formRegister?.addEventListener('submit', (e) => {
+  formRegister?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const name = (document.getElementById('reg-name') as HTMLInputElement)?.value.trim()
     const email = (document.getElementById('reg-email') as HTMLInputElement)?.value.trim()
@@ -2774,12 +2308,6 @@ function attachEventListeners() {
 
     if (!name || !email || !institution || !password || !confirmPass) {
       authErrorMessage = 'Semua data registrasi (nama, email, institusi, dan password) wajib dilengkapi.'
-      renderApp()
-      return
-    }
-
-    if (usersDB.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
-      authErrorMessage = 'Email sudah digunakan oleh akun lain. Silakan gunakan email berbeda atau login.'
       renderApp()
       return
     }
@@ -2796,10 +2324,22 @@ function attachEventListeners() {
       return
     }
 
-    const newUser: User = { name, email, institution, password, role: 'author' }
-    usersDB.push(newUser)
+    let newUser: User
+    try {
+      const resp = await apiRequest<{ user: User }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ name, email, institution, password }),
+      })
+      newUser = resp.user
+    } catch (err) {
+      authErrorMessage = err instanceof Error ? err.message : 'Registrasi gagal. Pastikan server backend aktif.'
+      renderApp()
+      return
+    }
+
     currentUser = newUser
     authErrorMessage = ''
+    await hydrateAuthorFromApi(currentUser.email)
 
     showToast(`Registrasi akun berhasil! Selamat datang, ${name}.`)
     if (postLoginRedirect === 'register-seminar') {
@@ -2819,7 +2359,7 @@ function attachEventListeners() {
   })
 
   // Seminar Registration Modal Submit
-  document.getElementById('form-seminar-registration')?.addEventListener('submit', (e) => {
+  document.getElementById('form-seminar-registration')?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const name = (document.getElementById('sem-reg-name') as HTMLInputElement)?.value.trim()
     const email = (document.getElementById('sem-reg-email') as HTMLInputElement)?.value.trim()
@@ -2835,9 +2375,7 @@ function attachEventListeners() {
       return
     }
 
-    const nextNum = String(registrationsDB.length + 1).padStart(3, '0')
-    registrationsDB.unshift({
-      id: `REG-${nextNum}`,
+    const payload = {
       conferenceId: currentConf.id,
       conferenceShortName: currentConf.shortName,
       userEmail: email,
@@ -2847,14 +2385,22 @@ function attachEventListeners() {
       participationType,
       phone,
       feeAmount,
-      registeredAt: 'Hari ini',
-      status: 'Terdaftar',
-    })
+    }
+
+    try {
+      const resp = await apiRequest<{ registration: SeminarRegistration }>('/api/registrations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      registrationsDB.unshift(resp.registration)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mendaftar seminar.')
+      return
+    }
 
     activeModal = null
     authorCurrentView = 'registrations'
     currentPage = 'dashboard'
-    syncAuthorDataToStorage()
     showToast(`Pendaftaran ${currentConf.shortName} berhasil!`)
     renderApp()
   })
@@ -2923,6 +2469,10 @@ function attachEventListeners() {
     authorNotificationsDB.forEach((n) => {
       n.read = true
     })
+    apiRequest('/api/notifications/read-all', {
+      method: 'PATCH',
+      body: JSON.stringify({ audience: 'author', userEmail: currentUser?.email || '' }),
+    }).catch(() => {})
     activeModal = 'notifications'
     renderApp()
   })
@@ -3002,6 +2552,7 @@ function attachEventListeners() {
 
   // Review Detail actions
   document.getElementById('btn-unduh-manuscript')?.addEventListener('click', () => {
+    window.open(`/api/submissions/${encodeURIComponent(selectedPaperId)}/download`, '_blank')
     showToast(`Mengunduh manuskrip ${selectedPaperId}...`)
   })
 
@@ -3029,7 +2580,7 @@ function attachEventListeners() {
     }
   })
 
-  document.getElementById('btn-upload-revisi')?.addEventListener('click', () => {
+  document.getElementById('btn-upload-revisi')?.addEventListener('click', async () => {
     const err = validatePdfFile(selectedRevisionFile)
     if (err) {
       revisionError = err
@@ -3039,10 +2590,22 @@ function attachEventListeners() {
     const notes = (document.getElementById('input-revision-notes') as HTMLTextAreaElement)?.value.trim() || ''
     const currentSub = submissionsDB.find((s) => s.paperId === selectedPaperId)
     if (currentSub && selectedRevisionFile) {
-      currentSub.revisionFile = selectedRevisionFile.name
-      currentSub.revisionNotes = notes
-      currentSub.revisionSubmittedAt = 'Hari ini'
-      currentSub.status = 'Revised'
+      try {
+        const uploaded = await apiUploadPdf(selectedRevisionFile)
+        const resp = await apiRequest<{ submission: Submission }>(`/api/submissions/${encodeURIComponent(selectedPaperId)}/revision`, {
+          method: 'POST',
+          body: JSON.stringify({
+            revisionFile: uploaded.filename,
+            revisionUrl: uploaded.url,
+            revisionNotes: notes,
+          }),
+        })
+        Object.assign(currentSub, resp.submission)
+      } catch (e) {
+        revisionError = e instanceof Error ? e.message : 'Gagal mengunggah revisi.'
+        renderApp()
+        return
+      }
       activityLogDB.unshift({
         id: 'a' + (activityLogDB.length + 1),
         title: `Revisi untuk ${selectedPaperId} dikirim (Status: Revised)`,
@@ -3050,7 +2613,6 @@ function attachEventListeners() {
       })
       selectedRevisionFile = null
       revisionError = ''
-      syncAuthorDataToStorage()
       showToast(`Revisi "${currentSub.revisionFile}" berhasil diunggah! Status berubah menjadi Revised.`)
       renderApp()
     }
@@ -3108,7 +2670,7 @@ function attachEventListeners() {
     }
   })
 
-  document.getElementById('btn-kirim-final-paper')?.addEventListener('click', () => {
+  document.getElementById('btn-kirim-final-paper')?.addEventListener('click', async () => {
     const err = validatePdfFile(selectedFinalFile)
     if (err) {
       finalPaperError = err
@@ -3117,9 +2679,21 @@ function attachEventListeners() {
     }
     const sub = submissionsDB.find((s) => s.paperId === selectedPaperId)
     if (sub && selectedFinalFile) {
-      sub.finalFile = selectedFinalFile.name
-      sub.finalSubmittedAt = 'Hari ini'
-      sub.status = 'Camera Ready'
+      try {
+        const uploaded = await apiUploadPdf(selectedFinalFile)
+        const resp = await apiRequest<{ submission: Submission }>(`/api/submissions/${encodeURIComponent(selectedPaperId)}/final`, {
+          method: 'POST',
+          body: JSON.stringify({
+            finalFile: uploaded.filename,
+            finalUrl: uploaded.url,
+          }),
+        })
+        Object.assign(sub, resp.submission)
+      } catch (e) {
+        finalPaperError = e instanceof Error ? e.message : 'Gagal mengirim final paper.'
+        renderApp()
+        return
+      }
       activityLogDB.unshift({
         id: 'a' + (activityLogDB.length + 1),
         title: `Final paper ${selectedPaperId} diterima sistem (Camera Ready)`,
@@ -3127,7 +2701,6 @@ function attachEventListeners() {
       })
       selectedFinalFile = null
       finalPaperError = ''
-      syncAuthorDataToStorage()
       showToast('Dokumen Camera Ready berhasil dikirim dan diterima sistem!')
       renderApp()
     }
@@ -3234,7 +2807,7 @@ function attachEventListeners() {
   })
 
   const formAuthorSubmit = document.getElementById('author-submit-form') as HTMLFormElement | null
-  formAuthorSubmit?.addEventListener('submit', (e) => {
+  formAuthorSubmit?.addEventListener('submit', async (e) => {
     e.preventDefault()
     syncCoAuthorsFromDom()
     const userName = currentUser ? currentUser.name : 'Rina Ahmad'
@@ -3280,44 +2853,49 @@ function attachEventListeners() {
       .filter((v, i, arr) => arr.indexOf(v) === i)
       .join('; ')
 
-    const nextNumber = 1042 + submissionsDB.length + 1
-    const nextPaperId = `PD-${nextNumber}`
-
-    const newSub: Submission = {
-      id: 's' + (submissionsDB.length + 1),
-      paperId: nextPaperId,
-      title,
-      authors: allAuthors,
-      authorEmail: currentUser?.email || 'rina@email.com',
-      affiliation: allAffiliations,
-      category,
-      conference: confObj.shortName,
-      status: 'Submitted',
-      submittedAt: 'Hari ini',
-      abstract,
-      keywords,
-      manuscriptFile: selectedManuscriptFile!.name,
-      revisionDeadline: confObj.deadlines[0]?.date || '10 Nov 2026',
-      publicationInfo: {
-        proceedings: confObj.shortName,
-        isbn: '978-602-456-789-0',
-        doi: 'Segera tersedia',
-        deadline: confObj.deadlines[2]?.date || '20 Nov 2026',
-      },
+    let createdPaperId = ''
+    try {
+      const uploaded = await apiUploadPdf(selectedManuscriptFile!)
+      const resp = await apiRequest<{ submission: Submission }>('/api/submissions', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          authors: allAuthors,
+          authorEmail: currentUser?.email || '',
+          affiliation: allAffiliations,
+          category,
+          conference: confObj.shortName,
+          abstract,
+          keywords,
+          manuscriptFile: uploaded.filename,
+          manuscriptUrl: uploaded.url,
+          revisionDeadline: confObj.deadlines[0]?.date || '10 Nov 2026',
+          publicationInfo: {
+            proceedings: confObj.shortName,
+            isbn: '978-602-456-789-0',
+            doi: 'Segera tersedia',
+            deadline: confObj.deadlines[2]?.date || '20 Nov 2026',
+          },
+        }),
+      })
+      createdPaperId = resp.submission.paperId
+      submissionsDB.unshift(resp.submission)
+    } catch (err) {
+      submitPaperError = err instanceof Error ? err.message : 'Gagal mengirim makalah.'
+      renderApp()
+      return
     }
 
-    submissionsDB.unshift(newSub)
     activityLogDB.unshift({
       id: 'a' + (activityLogDB.length + 1),
-      title: `Paper ${nextPaperId} "${title.slice(0, 26)}..." dikirim (Submitted)`,
+      title: `Paper ${createdPaperId} "${title.slice(0, 26)}..." dikirim (Submitted)`,
       time: 'Baru saja',
     })
 
     submitPaperError = ''
     selectedManuscriptFile = null
     coAuthorsDraft = []
-    syncAuthorDataToStorage()
-    showToast(`Paper ${nextPaperId} berhasil disubmit dengan status Submitted!`)
+    showToast(`Paper ${createdPaperId} berhasil disubmit dengan status Submitted!`)
     authorCurrentView = 'my-submissions'
     renderApp()
   })
@@ -3344,12 +2922,12 @@ function attachEventListeners() {
 // ─────────────────────────────────────────
 if (window.location.hash === '#reviewer' || window.location.search.includes('reviewer')) {
   window.location.href = '/reviewer.html'
-} else if (window.location.hash === '#author' || window.location.search.includes('author')) {
-  currentUser = usersDB[0]
-  currentPage = 'dashboard'
-  authorCurrentView = 'my-submissions'
-  renderApp()
 } else {
   restoreMainViewState()
   renderApp()
+  hydratePublicFromApi()
+  const restoredUser = currentUser as User | null
+  if (restoredUser?.email) {
+    hydrateAuthorFromApi(restoredUser.email)
+  }
 }

@@ -1,5 +1,6 @@
 import './style.css'
 import './reviewer.css'
+import { apiRequest, apiSafeGet } from './api'
 
 // ─────────────────────────────────────────
 // ICONS
@@ -96,6 +97,7 @@ function saveReviewerViewState() {
         currentView: state.currentView,
         selectedPaperId: state.selectedPaperId,
         manuscriptSubtab: state.manuscriptSubtab,
+        reviewerUser,
       })
     )
   } catch {
@@ -112,11 +114,15 @@ function restoreReviewerViewState() {
       currentView?: ReviewerView
       selectedPaperId?: string
       manuscriptSubtab?: 'abstrak' | 'manuskrip' | 'riwayat'
+      reviewerUser?: Partial<typeof reviewerUser>
     }
     if (typeof saved.isLoggedIn === 'boolean') state.isLoggedIn = saved.isLoggedIn
     if (saved.currentView) state.currentView = saved.currentView
     if (saved.selectedPaperId) state.selectedPaperId = saved.selectedPaperId
     if (saved.manuscriptSubtab) state.manuscriptSubtab = saved.manuscriptSubtab
+    if (saved.reviewerUser?.email) {
+      Object.assign(reviewerUser, saved.reviewerUser)
+    }
   } catch {
     // ignore invalid JSON
   }
@@ -167,11 +173,11 @@ const state: ReviewerState = {
 }
 
 const reviewerUser = {
-  name: 'Dr. Budi Santoso',
+  name: '',
   role: 'Reviewer',
-  email: 'budi.santoso@univ.ac.id',
-  institution: 'Institut Teknologi Sepuluh Nopember',
-  expertise: 'Artificial Intelligence, Machine Learning, Data Mining',
+  email: '',
+  institution: '',
+  expertise: '',
 }
 
 interface AssignedPaperItem {
@@ -195,160 +201,34 @@ interface AssignedPaperItem {
   submittedAt?: string
 }
 
-const assignedPapers: AssignedPaperItem[] = [
-  {
-    id: 'PD-1042',
-    title: 'AI untuk Deteksi Dini Penyakit Berbasis Machine Learning',
-    shortTitle: 'AI untuk Deteksi Dini Pe...',
-    track: 'Artificial Intelligence',
-    assignedDate: '20 Okt 2026',
-    deadline: '28 Okt 2026',
-    status: 'Belum direview',
-    badgeClass: 'rev-badge-gray',
-    abstract:
-      'Penelitian ini mengusulkan model klasifikasi untuk membantu deteksi dini penyakit dengan memanfaatkan rekam medis terstruktur. Evaluasi dilakukan pada tiga arsitektur pembelajaran mesin.',
-    keywords: 'artificial intelligence, healthcare, machine learning',
-    fileName: 'ICTI2026_PD1042_MainManuscript.pdf',
-    fileSize: '4.2 MB',
-  },
-  {
-    id: 'PD-1038',
-    title: 'Sistem Informasi Desa Cerdas Terintegrasi Cloud',
-    shortTitle: 'Sistem Informasi Desa...',
-    track: 'Information Systems',
-    assignedDate: '19 Okt 2026',
-    deadline: '27 Okt 2026',
-    status: 'In Review',
-    badgeClass: 'rev-badge-yellow',
-    abstract:
-      'Implementasi arsitektur komputasi awan untuk tata kelola layanan informasi desa cerdas dan integrasi kependudukan terpadu secara real-time.',
-    keywords: 'smart village, cloud computing, information systems',
-    fileName: 'ICTI2026_PD1038_MainManuscript.pdf',
-    fileSize: '3.4 MB',
-    originalitas: '4',
-    metodologi: '5',
-    kejelasan: '4',
-    komentar: 'Arsitektur cloud desa cerdas sudah baik, sedang menyelesaikan pengecekan detail keamanan API.',
-    rekomendasi: 'Accept',
-  },
-  {
-    id: 'PD-1031',
-    title: 'Keamanan Data pada IoT dengan Kriptografi Ringan',
-    shortTitle: 'Keamanan Data pada IoT',
-    track: 'Cyber Security',
-    assignedDate: '18 Okt 2026',
-    deadline: '26 Okt 2026',
-    status: 'Completed',
-    badgeClass: 'rev-badge-green',
-    abstract:
-      'Analisis protokol enkripsi ringan untuk perlindungan privasi dan keamanan data pada perangkat IoT berdaya rendah dengan efisiensi komputasi tinggi.',
-    keywords: 'iot security, encryption, cryptography',
-    fileName: 'ICTI2026_PD1031_MainManuscript.pdf',
-    fileSize: '2.9 MB',
-    originalitas: '4',
-    metodologi: '4',
-    kejelasan: '3',
-    komentar:
-      'Metodologi sudah relevan, namun penulis perlu memperjelas sumber dataset, menambahkan evaluasi pembanding, dan memperbaiki format sitasi.',
-    rekomendasi: 'Minor Revision',
-    submittedAt: '24 Okt 2026, 14:32',
-  },
-  {
-    id: 'PD-1026',
-    title: 'Model Pembelajaran Adaptif Berbantuan Agentic AI',
-    shortTitle: 'Model Pembelajaran Ad...',
-    track: 'Artificial Intelligence',
-    assignedDate: '17 Okt 2026',
-    deadline: '25 Okt 2026',
-    status: 'Completed',
-    badgeClass: 'rev-badge-green',
-    abstract:
-      'Penerapan algoritma machine learning dan agen otonom untuk memetakan jalur belajar personal bagi mahasiswa di perguruan tinggi.',
-    keywords: 'adaptive learning, agentic ai, edtech',
-    fileName: 'ICTI2026_PD1026_MainManuscript.pdf',
-    fileSize: '3.8 MB',
-    originalitas: '5',
-    metodologi: '4',
-    kejelasan: '4',
-    komentar: 'Konsep agen adaptif sangat kuat dan hasil uji coba menunjukkan peningkatan capaian belajar.',
-    rekomendasi: 'Accept',
-    submittedAt: '22 Okt 2026, 10:15',
-  },
-]
+const assignedPapers: AssignedPaperItem[] = []
 
-function getSelectedPaper(): AssignedPaperItem {
-  return assignedPapers.find((p) => p.id === state.selectedPaperId) || assignedPapers[0]
+const emptyPaperPlaceholder: AssignedPaperItem = {
+  id: '-',
+  title: 'Belum ada makalah ditugaskan',
+  shortTitle: '-',
+  track: '-',
+  assignedDate: '-',
+  deadline: '-',
+  status: 'Belum direview',
+  badgeClass: 'rev-badge-gray',
+  abstract: 'Belum ada makalah yang ditugaskan kepada Anda.',
+  keywords: '-',
+  fileName: '-',
+  fileSize: '-',
 }
 
-const myReviewsHistory = [
-  {
-    id: 'PD-1014',
-    title: 'Optimasi Jaringan 5G untuk Komunikasi Kendaraan Otonom',
-    shortTitle: 'Optimasi Jaringan 5G',
-    reviewDate: '8 Okt 2026',
-    rekomendasi: 'Diterima',
-    badgeClass: 'rev-badge-green',
-    targetView: 'final-paper',
-  },
-  {
-    id: 'PD-1009',
-    title: 'Analitik Pembelajaran Berbasis Rekam Jejak Digital Siswa',
-    shortTitle: 'Analitik Pembelajaran',
-    reviewDate: '5 Okt 2026',
-    rekomendasi: 'Revisi',
-    badgeClass: 'rev-badge-yellow',
-    targetView: 'hasil-review',
-  },
-  {
-    id: 'PD-0998',
-    title: 'Enkripsi Data Medis Menggunakan Kurva Elips Hybrid',
-    shortTitle: 'Enkripsi Data Medis',
-    reviewDate: '1 Okt 2026',
-    rekomendasi: 'Diterima',
-    badgeClass: 'rev-badge-green',
-    targetView: 'final-paper',
-  },
-  {
-    id: 'PD-0982',
-    title: 'Smart City Berkelanjutan Berbasis Sensor Edge',
-    shortTitle: 'Smart City Berkelanjutan',
-    reviewDate: '28 Sep 2026',
-    rekomendasi: 'Ditolak',
-    badgeClass: 'rev-badge-red',
-    targetView: 'hasil-review',
-  },
-]
+function getSelectedPaper(): AssignedPaperItem {
+  return assignedPapers.find((p) => p.id === state.selectedPaperId) || assignedPapers[0] || emptyPaperPlaceholder
+}
 
-const notificationsList = [
-  {
-    id: 'n1',
-    icon: revIcons.document,
-    title: 'Paper PD-1042 telah mengunggah revisi',
-    time: 'Hari ini, 09:15',
-    actionView: 'revisi-paper',
-  },
-  {
-    id: 'n2',
-    icon: revIcons.calendar,
-    title: 'Deadline review PD-1038 tinggal 3 hari',
-    time: 'Kemarin, 15:42',
-    actionView: 'review-paper',
-  },
-  {
-    id: 'n3',
-    icon: revIcons.checkCircle,
-    title: 'Review PD-1031 berhasil dikirim',
-    time: '24 Okt 2026',
-    actionView: 'hasil-review',
-  },
-  {
-    id: 'n4',
-    icon: revIcons.chat,
-    title: 'Admin menambahkan catatan penugasan',
-    time: '22 Okt 2026',
-    actionView: 'assigned-papers',
-  },
-]
+const notificationsList: Array<{
+  id: string
+  icon: string
+  title: string
+  time: string
+  actionView: ReviewerView
+}> = []
 
 // ─────────────────────────────────────────
 // HELPER TOAST
@@ -804,10 +684,7 @@ function renderMyReviewsView(): string {
       targetView: (p.status === 'Completed' ? 'hasil-review' : 'review-paper') as ReviewerView,
     }))
 
-  const combined = [
-    ...dynamicItems,
-    ...myReviewsHistory.filter((h) => !dynamicItems.some((d) => d.id === h.id)),
-  ]
+  const combined = [...dynamicItems]
 
   const filtered = combined.filter((r) => {
     const matchSearch =
@@ -1134,11 +1011,11 @@ function renderReviewerLoginPage(): string {
       <form class="auth-form" id="form-reviewer-login">
         <div class="auth-field">
           <label class="auth-label">Email institusi / reviewer</label>
-          <input type="email" class="auth-input" id="rev-login-email" value="budi.santoso@univ.ac.id" placeholder="nama@univ.ac.id" required />
+          <input type="email" class="auth-input" id="rev-login-email" placeholder="nama@univ.ac.id" required />
         </div>
         <div class="auth-field">
           <label class="auth-label">Password</label>
-          <input type="password" class="auth-input" id="rev-login-password" value="password123" placeholder="Masukkan password" required />
+          <input type="password" class="auth-input" id="rev-login-password" placeholder="Masukkan password" required />
         </div>
         <div class="auth-row-options">
           <label class="auth-checkbox-label">
@@ -1159,6 +1036,38 @@ function renderReviewerLoginPage(): string {
   </div>`
 }
 
+async function hydrateReviewerFromApi(email: string) {
+  const data = await apiSafeGet<{
+    reviewer?: { name: string; email: string; institution: string; expertise: string }
+    assignedPapers: AssignedPaperItem[]
+    notifications: Array<{ id: string; title: string; time: string; actionView: string }>
+  }>(`/api/reviewer/bootstrap?email=${encodeURIComponent(email)}`)
+  if (!data) return
+  if (data.reviewer) {
+    reviewerUser.name = data.reviewer.name
+    reviewerUser.email = data.reviewer.email
+    reviewerUser.institution = data.reviewer.institution
+    reviewerUser.expertise = data.reviewer.expertise
+  }
+  if (Array.isArray(data.assignedPapers)) {
+    assignedPapers.splice(0, assignedPapers.length, ...data.assignedPapers)
+    if (assignedPapers.length > 0 && !assignedPapers.some((p) => p.id === state.selectedPaperId)) {
+      state.selectedPaperId = assignedPapers[0].id
+    }
+  }
+  if (Array.isArray(data.notifications)) {
+    const mapped = data.notifications.map((n) => ({
+      id: n.id,
+      icon: revIcons.document,
+      title: n.title,
+      time: n.time,
+      actionView: (n.actionView || 'assigned-papers') as ReviewerView,
+    }))
+    notificationsList.splice(0, notificationsList.length, ...mapped)
+  }
+  renderReviewerApp()
+}
+
 function attachReviewerLoginListeners() {
   document.getElementById('btn-reviewer-back-home')?.addEventListener('click', () => {
     try {
@@ -1169,9 +1078,26 @@ function attachReviewerLoginListeners() {
   })
 
   const form = document.getElementById('form-reviewer-login') as HTMLFormElement | null
-  form?.addEventListener('submit', (e) => {
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault()
+    const email = (document.getElementById('rev-login-email') as HTMLInputElement)?.value.trim() || reviewerUser.email
+    const password = (document.getElementById('rev-login-password') as HTMLInputElement)?.value || ''
+
+    try {
+      const resp = await apiRequest<{ user: { name: string; email: string; institution?: string } }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, role: 'reviewer' }),
+      })
+      reviewerUser.name = resp.user.name
+      reviewerUser.email = resp.user.email
+      if (resp.user.institution) reviewerUser.institution = resp.user.institution
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Email atau password reviewer tidak sesuai.')
+      return
+    }
+
     state.isLoggedIn = true
+    await hydrateReviewerFromApi(reviewerUser.email)
     showToast(`Selamat datang kembali, ${reviewerUser.name}!`)
     renderReviewerApp()
   })
@@ -1485,6 +1411,8 @@ function attachReviewerListeners() {
 
   document.getElementById('btn-download-manuscript')?.addEventListener('click', (e) => {
     const file = (e.currentTarget as HTMLElement).dataset.file || 'manuscript.pdf'
+    const paper = getSelectedPaper()
+    window.open(`/api/submissions/${encodeURIComponent(paper.id)}/download`, '_blank')
     showToast(`Mengunduh manuskrip: ${file}`)
   })
 
@@ -1538,11 +1466,18 @@ function attachReviewerListeners() {
       state.reviewErrorMsg = ''
       showToast(`Draft penilaian ${paper.id} disimpan (Status tetap In Review).`)
     }
-    try {
-      localStorage.setItem('pubdesk_reviewer_results_v1', JSON.stringify(assignedPapers))
-    } catch {
-      // ignore
-    }
+    apiRequest(`/api/reviews/${encodeURIComponent(paper.id)}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        reviewerName: reviewerUser.name,
+        originalitas: orig,
+        metodologi: metod,
+        kejelasan: kej,
+        komentar: komen,
+        rekomendasi: rekom,
+        isFinal,
+      }),
+    }).catch(() => {})
     renderReviewerApp()
   }
 
@@ -1621,4 +1556,7 @@ function attachReviewerListeners() {
 if (document.querySelector('#reviewer-app')) {
   restoreReviewerViewState()
   renderReviewerApp('#reviewer-app')
+  if (state.isLoggedIn && reviewerUser.email) {
+    hydrateReviewerFromApi(reviewerUser.email)
+  }
 }
