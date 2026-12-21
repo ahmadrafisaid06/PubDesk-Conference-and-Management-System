@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS conferences (
   location TEXT NOT NULL,
   dates TEXT NOT NULL,
   date_range TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
   color_from TEXT NOT NULL DEFAULT '#dbeafe',
   color_to TEXT NOT NULL DEFAULT '#eff6ff',
   description TEXT NOT NULL DEFAULT '',

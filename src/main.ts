@@ -12,11 +12,20 @@ interface Conference {
   location: string
   dates: string
   dateRange: string
+  imageUrl?: string
   colorFrom: string
   colorTo: string
   description: string
   topics: string[]
-  fees: { category: string; earlyBird: string; regular: string; onSite: string }[]
+  fees: {
+    category: string
+    earlyBird: string
+    regular: string
+    onSite: string
+    earlyBirdUsd?: string
+    regularUsd?: string
+    onSiteUsd?: string
+  }[]
   deadlines: { label: string; date: string; status: 'urgent' | 'soon' | 'normal' }[]
   timeline: { label: string; date: string; status: 'done' | 'active' | 'upcoming' }[]
   registrationOpen: boolean
@@ -132,6 +141,7 @@ const emptyConferencePlaceholder: Conference = {
   location: '-',
   dates: '-',
   dateRange: '-',
+  imageUrl: '',
   colorFrom: '#dbeafe',
   colorTo: '#eff6ff',
   description: '',
@@ -288,6 +298,9 @@ let selectedFinalFile: File | null = null
 let coAuthorsDraft: { name: string; affiliation: string }[] = []
 let mobileMenuOpen: boolean = false
 let detailActiveTab: string = 'overview'
+let heroActiveSlideIndex: number = 0
+let heroSliderTimer: number | null = null
+let heroSliderPaused: boolean = false
 
 const MAIN_VIEW_STATE_KEY = 'pubdesk_main_view_state_v1'
 
@@ -541,19 +554,74 @@ function renderHomepage(): string {
     .map(
       (c) => `
     <div class="conf-card" data-conf-id="${c.id}" role="button" tabindex="0" aria-label="Lihat detail ${c.shortName}">
-      <div class="conf-card-image">
-        ${icons.image}
+      <div class="conf-card-image" style="background: linear-gradient(135deg, ${c.colorFrom || '#dbeafe'} 0%, ${c.colorTo || '#eff6ff'} 100%);">
+        ${
+          c.imageUrl
+            ? `<img src="${c.imageUrl}" alt="${c.shortName}" class="conf-card-img" loading="lazy" />`
+            : icons.image
+        }
       </div>
       <div class="conf-card-body">
-        <div class="conf-card-title">${c.shortName}</div>
-        <div class="conf-card-meta">${c.dateRange}</div>
-        <span class="conf-status-chip ${c.registrationOpen ? 'open' : 'closed'}">
-          ${c.registrationOpen ? 'Pendaftaran Dibuka' : 'Pendaftaran Ditutup'}
-        </span>
+        <div>
+          <div class="conf-card-title">${c.shortName}</div>
+          <div class="conf-card-meta">${c.dateRange}</div>
+        </div>
+        <div>
+          <span class="conf-status-chip ${c.registrationOpen ? 'open' : 'closed'}">
+            ${c.registrationOpen ? 'Pendaftaran Dibuka' : 'Pendaftaran Ditutup'}
+          </span>
+        </div>
       </div>
     </div>`
     )
     .join('')
+
+  const uploadedConfs = conferences.filter((c) => Boolean(c.imageUrl))
+  const heroSlides = uploadedConfs.length >= 2 ? uploadedConfs : conferences
+  const activeHeroIdx = heroSlides.length > 0 ? heroActiveSlideIndex % heroSlides.length : 0
+
+  const heroSliderHtml =
+    heroSlides.length > 0
+      ? `
+      <div class="hero-slides-track">
+        ${heroSlides
+          .map((c, idx) => {
+            const isActive = idx === activeHeroIdx
+            if (c.imageUrl) {
+              return `
+              <div class="hero-slide ${isActive ? 'active' : ''}" data-slide-idx="${idx}" data-conf-id="${c.id}" role="button" tabindex="0" title="Lihat ${c.shortName}">
+                <img src="${c.imageUrl}" alt="${c.shortName}" class="hero-slide-img" />
+                <div class="hero-slide-overlay">
+                  <div class="hero-slide-badge">${c.shortName}</div>
+                  <div class="hero-slide-meta">${c.dateRange}</div>
+                </div>
+              </div>`
+            }
+            return `
+            <div class="hero-slide hero-slide-thematic ${isActive ? 'active' : ''}" data-slide-idx="${idx}" data-conf-id="${c.id}" role="button" tabindex="0" title="Lihat ${c.shortName}" style="background: linear-gradient(135deg, ${c.colorFrom || '#dbeafe'} 0%, ${c.colorTo || '#eff6ff'} 100%);">
+              <div class="hero-thematic-inner">
+                <div class="hero-thematic-pill">${c.registrationOpen ? 'Pendaftaran Dibuka' : 'Info Konferensi'}</div>
+                <div class="hero-thematic-short">${c.shortName}</div>
+                <div class="hero-thematic-title">${c.title}</div>
+                <div class="hero-thematic-date">${c.dates} • ${c.location}</div>
+              </div>
+            </div>`
+          })
+          .join('')}
+      </div>
+      ${
+        heroSlides.length > 1
+          ? `<div class="hero-slider-dots" aria-label="Navigasi slide konferensi">
+              ${heroSlides
+                .map(
+                  (c, idx) =>
+                    `<button type="button" class="hero-slider-dot ${idx === activeHeroIdx ? 'active' : ''}" data-slide-target="${idx}" aria-label="Slide ${idx + 1}: ${c.shortName}"></button>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }`
+      : icons.image
 
   const timelineSteps =
     conferences[0]?.timeline?.length
@@ -594,8 +662,8 @@ function renderHomepage(): string {
             Jelajahi konferensi
           </button>
         </div>
-        <div class="home-hero-image-box">
-          ${icons.image}
+        <div class="home-hero-image-box" id="home-hero-slider">
+          ${heroSliderHtml}
         </div>
       </div>
     </section>
@@ -705,14 +773,24 @@ function renderDetailPage(conf: Conference): string {
   const topicsListHTML = conf.topics.map((t) => `<li>${t}</li>`).join('')
   const topicsGridHTML = conf.topics.map((t) => `<div class="topic-chip">${t}</div>`).join('')
 
+  const formatFeeCell = (idrVal: string, usdVal?: string) => {
+    const cleanUsd = (usdVal || '').trim()
+    const hasUsd = cleanUsd && cleanUsd !== '-'
+    const usdText = hasUsd ? (/usd/i.test(cleanUsd) ? cleanUsd : `${cleanUsd} USD`) : ''
+    return `
+      <div class="fee-idr">${idrVal}</div>
+      ${usdText ? `<div class="fee-usd">${usdText}</div>` : ''}
+    `
+  }
+
   const feesRowsHTML = conf.fees
     .map(
       (f) => `
     <tr>
-      <td>${f.category}</td>
-      <td class="fee-highlight">${f.earlyBird}</td>
-      <td>${f.regular}</td>
-      <td>${f.onSite}</td>
+      <td style="font-weight:500;">${f.category}</td>
+      <td class="fee-highlight">${formatFeeCell(f.earlyBird, f.earlyBirdUsd)}</td>
+      <td>${formatFeeCell(f.regular, f.regularUsd)}</td>
+      <td>${formatFeeCell(f.onSite, f.onSiteUsd)}</td>
     </tr>`
     )
     .join('')
@@ -739,7 +817,11 @@ function renderDetailPage(conf: Conference): string {
       <div class="detail-hero">
         <div class="detail-hero-inner">
           <div class="detail-hero-image" style="background: linear-gradient(135deg, ${conf.colorFrom} 0%, ${conf.colorTo} 100%);">
-            ${icons.image}
+            ${
+              conf.imageUrl
+                ? `<img src="${conf.imageUrl}" alt="${conf.shortName}" class="detail-hero-img" />`
+                : icons.image
+            }
           </div>
           <div class="detail-hero-content">
             <div>
@@ -1876,8 +1958,10 @@ function renderModal(): string {
     const conf = currentConf
     const feeOpts = conf.fees
       .map(
-        (f) =>
-          `<option value="${f.category}" data-fee="${f.earlyBird}">${f.category} (Early Bird: ${f.earlyBird})</option>`
+        (f) => {
+          const usdLabel = f.earlyBirdUsd && f.earlyBirdUsd !== '-' ? ` / ${f.earlyBirdUsd}` : ''
+          return `<option value="${f.category}" data-fee-idr="${f.earlyBird}" data-fee-usd="${f.earlyBirdUsd || f.earlyBird}">${f.category} (Early Bird: ${f.earlyBird}${usdLabel})</option>`
+        }
       )
       .join('')
 
@@ -1916,16 +2000,25 @@ function renderModal(): string {
               </select>
             </div>
             <div class="author-form-group" style="margin-bottom:0;">
+              <label class="author-form-label">Mata Uang Pembayaran</label>
+              <select id="sem-reg-currency" class="author-form-control author-select" required>
+                <option value="IDR">IDR (Rupiah)</option>
+                <option value="USD">USD (Dollar)</option>
+              </select>
+            </div>
+          </div>
+          <div class="author-form-grid-2" style="margin-bottom:16px; gap:12px;">
+            <div class="author-form-group" style="margin-bottom:0;">
               <label class="author-form-label">Peran Partisipasi</label>
               <select id="sem-reg-type" class="author-form-control author-select" required>
                 <option value="Presenter">Presenter (Pemakalah)</option>
                 <option value="Non-Presenter / Pendengar">Non-Presenter / Pendengar</option>
               </select>
             </div>
-          </div>
-          <div class="author-form-group" style="margin-bottom:16px;">
-            <label class="author-form-label">Nomor Telepon / WhatsApp</label>
-            <input type="tel" id="sem-reg-phone" class="author-form-control" placeholder="Contoh: 081234567890" required />
+            <div class="author-form-group" style="margin-bottom:0;">
+              <label class="author-form-label">Nomor Telepon / WhatsApp</label>
+              <input type="tel" id="sem-reg-phone" class="author-form-control" placeholder="Contoh: 081234567890" required />
+            </div>
           </div>
           <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
             <button type="button" class="btn btn-outline btn-sm" id="modal-btn-cancel">Batal</button>
@@ -2068,7 +2161,40 @@ function navigateTo(page: PageType, confId?: string) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+function stopHeroSliderTimer() {
+  if (heroSliderTimer !== null) {
+    window.clearInterval(heroSliderTimer)
+    heroSliderTimer = null
+  }
+}
+
+function setActiveHeroSlide(nextIdx: number) {
+  const sliderEl = document.getElementById('home-hero-slider')
+  if (!sliderEl) return
+  const slides = sliderEl.querySelectorAll<HTMLElement>('.hero-slide')
+  const dots = sliderEl.querySelectorAll<HTMLElement>('.hero-slider-dot')
+  if (slides.length === 0) return
+  heroActiveSlideIndex = ((nextIdx % slides.length) + slides.length) % slides.length
+  slides.forEach((el, idx) => el.classList.toggle('active', idx === heroActiveSlideIndex))
+  dots.forEach((dot, idx) => dot.classList.toggle('active', idx === heroActiveSlideIndex))
+}
+
+function startHeroSliderTimer() {
+  stopHeroSliderTimer()
+  if (currentPage !== 'home') return
+  const sliderEl = document.getElementById('home-hero-slider')
+  if (!sliderEl) return
+  const slideCount = sliderEl.querySelectorAll('.hero-slide').length
+  if (slideCount <= 1) return
+  heroSliderTimer = window.setInterval(() => {
+    if (!heroSliderPaused && currentPage === 'home') {
+      setActiveHeroSlide(heroActiveSlideIndex + 1)
+    }
+  }, 4000)
+}
+
 function renderApp() {
+  stopHeroSliderTimer()
   saveMainViewState()
   let html = ''
 
@@ -2182,6 +2308,39 @@ function attachEventListeners() {
       }
     })
   })
+
+  // Home: Hero Slider auto-swap & interactive controls
+  const heroSliderEl = document.getElementById('home-hero-slider')
+  if (heroSliderEl) {
+    heroSliderEl.addEventListener('mouseenter', () => {
+      heroSliderPaused = true
+    })
+    heroSliderEl.addEventListener('mouseleave', () => {
+      heroSliderPaused = false
+    })
+    heroSliderEl.querySelectorAll<HTMLElement>('.hero-slide').forEach((slide) => {
+      const confId = slide.dataset.confId
+      if (!confId) return
+      slide.addEventListener('click', () => navigateTo('detail', confId))
+      slide.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          navigateTo('detail', confId)
+        }
+      })
+    })
+    heroSliderEl.querySelectorAll<HTMLButtonElement>('.hero-slider-dot').forEach((dot) => {
+      dot.addEventListener('click', (e) => {
+        e.stopPropagation()
+        const target = Number(dot.dataset.slideTarget)
+        if (!Number.isNaN(target)) {
+          setActiveHeroSlide(target)
+          startHeroSliderTimer()
+        }
+      })
+    })
+    startHeroSliderTimer()
+  }
 
   // Detail: Kembali ke Beranda & Breadcrumb Home
   document.getElementById('btn-back')?.addEventListener('click', () => navigateTo('home'))
@@ -2365,8 +2524,14 @@ function attachEventListeners() {
     const email = (document.getElementById('sem-reg-email') as HTMLInputElement)?.value.trim()
     const institution = (document.getElementById('sem-reg-inst') as HTMLInputElement)?.value.trim()
     const catEl = document.getElementById('sem-reg-category') as HTMLSelectElement | null
+    const currencyEl = document.getElementById('sem-reg-currency') as HTMLSelectElement | null
+    const currency = currencyEl?.value || 'IDR'
     const category = catEl?.value || 'Akademisi'
-    const feeAmount = catEl?.selectedOptions?.[0]?.getAttribute('data-fee') || 'Rp 1.000.000'
+    const selectedOpt = catEl?.selectedOptions?.[0]
+    const feeAmount =
+      currency === 'USD'
+        ? selectedOpt?.getAttribute('data-fee-usd') || selectedOpt?.getAttribute('data-fee-idr') || '$80'
+        : selectedOpt?.getAttribute('data-fee-idr') || 'Rp 1.000.000'
     const participationType = (document.getElementById('sem-reg-type') as HTMLSelectElement)?.value || 'Presenter'
     const phone = (document.getElementById('sem-reg-phone') as HTMLInputElement)?.value.trim()
 

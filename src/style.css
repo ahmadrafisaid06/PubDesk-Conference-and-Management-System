@@ -341,21 +341,157 @@ img {
 }
 
 .home-hero-image-box {
+  position: relative;
   width: 100%;
-  height: 250px;
+  height: 270px;
   background-color: #e2eaf1;
   border-radius: 14px;
+  border: 1px solid #dbe4ee;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
-.home-hero-image-box svg {
+.home-hero-image-box > svg {
   width: 52px;
   height: 52px;
   color: #94a3b8;
   opacity: 0.8;
   stroke-width: 1.4;
+}
+
+.hero-slides-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.hero-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(1.02);
+  transition: opacity 0.65s ease, transform 0.65s ease;
+  pointer-events: none;
+  cursor: pointer;
+}
+
+.hero-slide.active {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.hero-slide-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+.hero-slide-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 18px 14px;
+  background: linear-gradient(to top, rgba(15, 23, 42, 0.8) 0%, rgba(15, 23, 42, 0.35) 60%, transparent 100%);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hero-slide-badge {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.hero-slide-meta {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.hero-slide-thematic {
+  display: flex;
+  align-items: flex-end;
+  padding: 24px;
+}
+
+.hero-thematic-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 85%;
+}
+
+.hero-thematic-pill {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.85);
+  color: #1e293b;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.hero-thematic-short {
+  font-size: 22px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.hero-thematic-title {
+  font-size: 13px;
+  color: #334155;
+  font-weight: 500;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hero-thematic-date {
+  font-size: 12px;
+  color: #475569;
+}
+
+.hero-slider-dots {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.35);
+  backdrop-filter: blur(4px);
+}
+
+.hero-slider-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  transition: width 0.25s ease, background-color 0.25s ease;
+}
+
+.hero-slider-dot.active {
+  width: 18px;
+  background: #ffffff;
 }
 
 @media (max-width: 860px) {
@@ -430,6 +566,9 @@ img {
   border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
 }
@@ -442,11 +581,26 @@ img {
 
 .conf-card-image {
   width: 100%;
-  height: 125px;
+  aspect-ratio: 16 / 10;
   background-color: #e2eaf1;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.conf-card-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  transition: transform 0.3s ease;
+}
+
+.conf-card:hover .conf-card-img {
+  transform: scale(1.04);
 }
 
 .conf-card-image svg {
@@ -460,6 +614,11 @@ img {
 .conf-card-body {
   padding: 14px 16px;
   background: #ffffff;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .conf-card-title {
@@ -672,6 +831,14 @@ img {
   width: 36px;
   height: 36px;
   opacity: 0.4;
+}
+
+.detail-hero-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
 }
 
 .detail-hero-content {
@@ -974,6 +1141,18 @@ img {
 .fee-highlight {
   font-weight: 600;
   color: var(--primary);
+}
+
+.fee-idr {
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.fee-usd {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-top: 2px;
 }
 
 /* TIMELINE TAB */

@@ -44,10 +44,10 @@ export function seedIfEmpty() {
         'Human-Computer Interaction',
       ]),
       JSON.stringify([
-        { category: 'Mahasiswa', earlyBird: 'Rp 500.000', regular: 'Rp 750.000', onSite: 'Rp 900.000' },
-        { category: 'Akademisi', earlyBird: 'Rp 1.200.000', regular: 'Rp 1.500.000', onSite: 'Rp 1.800.000' },
-        { category: 'Profesional', earlyBird: 'Rp 1.800.000', regular: 'Rp 2.200.000', onSite: 'Rp 2.500.000' },
-        { category: 'Pendengar', earlyBird: 'Rp 300.000', regular: 'Rp 400.000', onSite: 'Rp 500.000' },
+        { category: 'Mahasiswa', earlyBird: 'Rp 500.000', regular: 'Rp 750.000', onSite: 'Rp 900.000', earlyBirdUsd: '$35', regularUsd: '$50', onSiteUsd: '$60' },
+        { category: 'Akademisi', earlyBird: 'Rp 1.200.000', regular: 'Rp 1.500.000', onSite: 'Rp 1.800.000', earlyBirdUsd: '$80', regularUsd: '$100', onSiteUsd: '$120' },
+        { category: 'Profesional', earlyBird: 'Rp 1.800.000', regular: 'Rp 2.200.000', onSite: 'Rp 2.500.000', earlyBirdUsd: '$120', regularUsd: '$145', onSiteUsd: '$165' },
+        { category: 'Pendengar', earlyBird: 'Rp 300.000', regular: 'Rp 400.000', onSite: 'Rp 500.000', earlyBirdUsd: '$20', regularUsd: '$25', onSiteUsd: '$35' },
       ]),
       JSON.stringify([
         { label: 'Batas submission', date: '20 Okt 2026', status: 'urgent' },
@@ -96,9 +96,9 @@ export function seedIfEmpty() {
         'Agile Methodologies',
       ]),
       JSON.stringify([
-        { category: 'Mahasiswa', earlyBird: 'Rp 450.000', regular: 'Rp 650.000', onSite: 'Rp 800.000' },
-        { category: 'Akademisi', earlyBird: 'Rp 1.000.000', regular: 'Rp 1.300.000', onSite: 'Rp 1.600.000' },
-        { category: 'Profesional', earlyBird: 'Rp 1.500.000', regular: 'Rp 1.900.000', onSite: 'Rp 2.200.000' },
+        { category: 'Mahasiswa', earlyBird: 'Rp 450.000', regular: 'Rp 650.000', onSite: 'Rp 800.000', earlyBirdUsd: '$30', regularUsd: '$45', onSiteUsd: '$55' },
+        { category: 'Akademisi', earlyBird: 'Rp 1.000.000', regular: 'Rp 1.300.000', onSite: 'Rp 1.600.000', earlyBirdUsd: '$65', regularUsd: '$85', onSiteUsd: '$105' },
+        { category: 'Profesional', earlyBird: 'Rp 1.500.000', regular: 'Rp 1.900.000', onSite: 'Rp 2.200.000', earlyBirdUsd: '$100', regularUsd: '$125', onSiteUsd: '$145' },
       ]),
       JSON.stringify([
         { label: 'Batas submission', date: '10 Nov 2026', status: 'urgent' },

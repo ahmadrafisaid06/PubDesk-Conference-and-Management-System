@@ -34,6 +34,30 @@ const uploadPdf = multer({
   },
 })
 
+const imageStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+  filename: (_req, file, cb) => {
+    const rawExt = path.extname(file.originalname).toLowerCase()
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif']
+    const ext = allowedExts.includes(rawExt) ? rawExt : '.png'
+    const cleanBase = path.basename(file.originalname, rawExt).replace(/[^a-zA-Z0-9_-]/g, '_') || 'seminar'
+    cb(null, `${Date.now()}_${cleanBase}${ext}`)
+  },
+})
+
+const uploadImage = multer({
+  storage: imageStorage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowedMime = /^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.mimetype || '')
+    const allowedExt = /\.(jpe?g|png|webp|gif)$/i.test(file.originalname || '')
+    if (!allowedMime && !allowedExt) {
+      return cb(new Error('Format gambar tidak valid. Gunakan JPG, PNG, WEBP, atau GIF.'))
+    }
+    cb(null, true)
+  },
+})
+
 function safeJson(str, fallback) {
   try {
     return str ? JSON.parse(str) : fallback
@@ -66,6 +90,7 @@ function mapConference(row) {
     location: row.location,
     dates: row.dates,
     dateRange: row.date_range,
+    imageUrl: row.image_url || '',
     colorFrom: row.color_from,
     colorTo: row.color_to,
     description: row.description,
@@ -419,6 +444,18 @@ app.post('/api/uploads/pdf', uploadPdf.single('file'), (req, res) => {
   })
 })
 
+app.post('/api/uploads/image', uploadImage.single('file'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'Harap pilih file gambar yang valid (JPG, PNG, WEBP, GIF).' })
+  }
+  res.json({
+    filename: req.file.originalname,
+    storedName: req.file.filename,
+    url: `/uploads/${encodeURIComponent(req.file.filename)}`,
+    size: req.file.size,
+  })
+})
+
 app.get('/api/submissions/:id/download', (req, res) => {
   const sub = db.prepare('SELECT * FROM submissions WHERE id = ?').get(req.params.id)
   if (!sub) return res.status(404).json({ error: 'Makalah tidak ditemukan.' })
@@ -456,10 +493,10 @@ app.post('/api/conferences', (req, res) => {
   const id = c.id || (String(c.shortName).toLowerCase().replace(/[^a-z0-9]+/g, '') + '-' + Date.now().toString().slice(-3))
   db.prepare(`
     INSERT INTO conferences (
-      id, short_name, title, tagline, location, dates, date_range, color_from, color_to,
+      id, short_name, title, tagline, location, dates, date_range, image_url, color_from, color_to,
       description, submission_deadline, registration_open, cfp_summary,
       topics_json, fees_json, deadlines_json, timeline_json, cfp_requirements_json, registration_terms_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     c.shortName,
@@ -468,6 +505,7 @@ app.post('/api/conferences', (req, res) => {
     c.location || 'Jakarta',
     c.dates || c.dateRange || 'TBA',
     c.dateRange || `${c.location || 'Jakarta'} • ${c.dates || 'TBA'}`,
+    c.imageUrl || '',
     c.colorFrom || '#dbeafe',
     c.colorTo || '#eff6ff',
     c.description || '',
@@ -492,7 +530,7 @@ app.put('/api/conferences/:id', (req, res) => {
   const c = req.body || {}
   db.prepare(`
     UPDATE conferences SET
-      short_name = ?, title = ?, tagline = ?, location = ?, dates = ?, date_range = ?,
+      short_name = ?, title = ?, tagline = ?, location = ?, dates = ?, date_range = ?, image_url = ?,
       description = ?, submission_deadline = ?, registration_open = ?, cfp_summary = ?,
       topics_json = ?, fees_json = ?, deadlines_json = ?, timeline_json = ?,
       cfp_requirements_json = ?, registration_terms_json = ?
@@ -504,6 +542,7 @@ app.put('/api/conferences/:id', (req, res) => {
     c.location ?? existing.location,
     c.dates ?? existing.dates,
     c.dateRange ?? existing.date_range,
+    c.imageUrl !== undefined ? c.imageUrl : existing.image_url,
     c.description ?? existing.description,
     c.submissionDeadline ?? existing.submission_deadline,
     c.registrationOpen !== undefined ? (c.registrationOpen ? 1 : 0) : existing.registration_open,
@@ -518,6 +557,12 @@ app.put('/api/conferences/:id', (req, res) => {
   )
   const updated = db.prepare('SELECT * FROM conferences WHERE id = ?').get(req.params.id)
   res.json({ conference: mapConference(updated) })
+})
+
+app.delete('/api/conferences/:id', (req, res) => {
+  const info = db.prepare('DELETE FROM conferences WHERE id = ?').run(req.params.id)
+  if (info.changes === 0) return res.status(404).json({ error: 'Seminar tidak ditemukan.' })
+  res.json({ ok: true })
 })
 
 // ─────────────────────────────────────────

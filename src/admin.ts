@@ -1,5 +1,5 @@
 import './admin.css'
-import { apiRequest, apiSafeGet } from './api'
+import { apiRequest, apiSafeGet, apiUploadImage } from './api'
 
 // ─────────────────────────────────────────
 // ICONS (Clean SVG icons matching screenshots)
@@ -113,6 +113,9 @@ interface SeminarFeeItem {
   earlyBird: string
   regular: string
   onSite: string
+  earlyBirdUsd?: string
+  regularUsd?: string
+  onSiteUsd?: string
 }
 
 interface SeminarTimelineStep {
@@ -141,6 +144,7 @@ interface SeminarItem {
   fees: SeminarFeeItem[]
   timeline: SeminarTimelineStep[]
   registrationOpen: boolean
+  imageUrl?: string
 }
 
 interface ParticipantRegItem {
@@ -281,6 +285,9 @@ const adminProfile = {
 }
 
 let adminMobileMenuOpen = false
+let semImageDraftFile: File | null = null
+let semImageDraftPreview = ''
+let semImageDraftError = ''
 
 const ADMIN_VIEW_STATE_KEY = 'pubdesk_admin_view_state_v1'
 
@@ -694,7 +701,16 @@ function renderSeminarsScreen(): string {
       .map(
         (sem) => `
       <tr>
-        <td class="table-id-cell">${sem.shortName}</td>
+        <td class="table-id-cell">
+          <div style="display:flex; align-items:center; gap:10px;">
+            ${
+              sem.imageUrl
+                ? `<img src="${sem.imageUrl}" alt="${sem.shortName}" style="width:44px; height:30px; object-fit:cover; border-radius:6px; border:1px solid #e2e8f0; flex-shrink:0;" />`
+                : `<div style="width:44px; height:30px; border-radius:6px; background:#f1f5f9; border:1px dashed #cbd5e1; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:10px; flex-shrink:0;">No Img</div>`
+            }
+            <span>${sem.shortName}</span>
+          </div>
+        </td>
         <td class="table-title-cell">
           ${sem.title}
           <div style="font-size:12px; color:#64748b; font-weight:400;">${sem.location} • ${sem.dates}</div>
@@ -1688,12 +1704,15 @@ function renderModals(): string {
 
   if ((state.modal === 'tambahSeminar' || state.modal === 'editSeminar')) {
     const sem = state.editingSeminar
-    const defaultFees: SeminarFeeItem[] = sem?.fees || [
-      { category: 'Mahasiswa', earlyBird: 'Rp 500.000', regular: 'Rp 750.000', onSite: 'Rp 900.000' },
-      { category: 'Akademisi', earlyBird: 'Rp 1.200.000', regular: 'Rp 1.500.000', onSite: 'Rp 1.800.000' },
-      { category: 'Profesional', earlyBird: 'Rp 1.800.000', regular: 'Rp 2.200.000', onSite: 'Rp 2.500.000' },
-      { category: 'Pendengar', earlyBird: 'Rp 300.000', regular: 'Rp 400.000', onSite: 'Rp 500.000' },
-    ]
+    const defaultFees: SeminarFeeItem[] =
+      sem?.fees && sem.fees.length > 0
+        ? sem.fees
+        : [
+            { category: 'Mahasiswa', earlyBird: 'Rp 500.000', regular: 'Rp 750.000', onSite: 'Rp 900.000', earlyBirdUsd: '$35', regularUsd: '$50', onSiteUsd: '$60' },
+            { category: 'Akademisi', earlyBird: 'Rp 1.200.000', regular: 'Rp 1.500.000', onSite: 'Rp 1.800.000', earlyBirdUsd: '$80', regularUsd: '$100', onSiteUsd: '$120' },
+            { category: 'Profesional', earlyBird: 'Rp 1.800.000', regular: 'Rp 2.200.000', onSite: 'Rp 2.500.000', earlyBirdUsd: '$120', regularUsd: '$145', onSiteUsd: '$165' },
+            { category: 'Pendengar', earlyBird: 'Rp 300.000', regular: 'Rp 400.000', onSite: 'Rp 500.000', earlyBirdUsd: '$20', regularUsd: '$25', onSiteUsd: '$35' },
+          ]
     const defaultTimeline: SeminarTimelineStep[] = sem?.timeline || [
       { label: 'Call for Paper', date: '15 Sep 2026', status: 'done' },
       { label: 'Batas Submit', date: sem?.deadline || '20 Okt 2026', status: 'active' },
@@ -1750,6 +1769,33 @@ function renderModals(): string {
             <div class="form-group">
               <label class="form-label">Deskripsi Konferensi</label>
               <textarea id="sem-desc" class="form-control" style="height:66px; padding-top:8px;" required>${sem?.description || ''}</textarea>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Gambar Konferensi (Homepage &amp; Hero Showcase)</label>
+              <div class="adm-sem-pic-box">
+                <div class="adm-sem-pic-preview" id="sem-image-preview-wrap">
+                  ${
+                    semImageDraftPreview
+                      ? `<img src="${semImageDraftPreview}" alt="Preview Gambar Seminar" />`
+                      : `<div class="adm-sem-pic-placeholder">Belum ada gambar</div>`
+                  }
+                </div>
+                <div class="adm-sem-pic-actions">
+                  <input type="file" id="sem-image-input" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none;" />
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn-outline" id="btn-sem-pick-image" style="height:34px; padding:0 14px; font-size:12.5px;">
+                      ${semImageDraftPreview ? 'Ganti Picture' : '+ Add Picture'}
+                    </button>
+                    <button type="button" class="btn-action-delete" id="btn-sem-remove-image" style="height:34px; padding:0 12px; font-size:12.5px; ${semImageDraftPreview ? '' : 'display:none;'}">
+                      Hapus Gambar
+                    </button>
+                  </div>
+                  <div class="adm-sem-pic-hint" id="sem-image-hint">
+                    Format JPG, PNG, WEBP, atau GIF (maks. 5 MB). Gambar akan otomatis tampil di kartu konferensi &amp; slideshow hero homepage.
+                  </div>
+                  <div class="adm-sem-pic-err" id="sem-image-error" style="${semImageDraftError ? '' : 'display:none;'}">${semImageDraftError}</div>
+                </div>
+              </div>
             </div>
 
             <div style="font-size:12px; font-weight:700; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em; margin:16px 0 10px; padding-top:12px; border-top:1px solid #e2e8f0;">2. Jadwal Penting (Deadlines) &amp; Timeline</div>
@@ -1811,16 +1857,36 @@ function renderModals(): string {
               <textarea id="sem-terms" class="form-control" style="height:66px; padding-top:8px;">${sem ? sem.registrationTerms.join('\n') : 'Wajib menyertakan identitas aktif saat registrasi.'}</textarea>
             </div>
 
-            <div style="font-size:12px; font-weight:700; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em; margin:16px 0 10px; padding-top:12px; border-top:1px solid #e2e8f0;">4. Biaya Registrasi (Fees)</div>
-            <div style="display:flex; flex-direction:column; gap:8px;">
+            <div style="font-size:12px; font-weight:700; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em; margin:16px 0 10px; padding-top:12px; border-top:1px solid #e2e8f0;">4. Biaya Registrasi (Fees — Rupiah &amp; Dollar)</div>
+            <div style="display:flex; flex-direction:column; gap:10px;">
               ${defaultFees
                 .map(
                   (f, idx) => `
-                <div class="adm-form-grid-fee">
-                  <span style="font-size:12.5px; font-weight:600; color:#1e293b;">${f.category}</span>
-                  <input type="text" id="sem-fee-eb-${idx}" class="form-control" style="height:34px; font-size:12.5px;" value="${f.earlyBird}" placeholder="Early Bird" required />
-                  <input type="text" id="sem-fee-reg-${idx}" class="form-control" style="height:34px; font-size:12.5px;" value="${f.regular}" placeholder="Regular" required />
-                  <input type="text" id="sem-fee-onsite-${idx}" class="form-control" style="height:34px; font-size:12.5px;" value="${f.onSite}" placeholder="On-Site" required />
+                <div class="adm-fee-card" data-fee-cat="${f.category}">
+                  <div class="adm-fee-card-title">${f.category}</div>
+                  <div class="adm-fee-cols">
+                    <div class="adm-fee-col">
+                      <span class="adm-fee-col-label">Early Bird</span>
+                      <div class="adm-fee-pair">
+                        <input type="text" id="sem-fee-eb-${idx}" class="form-control adm-fee-input" value="${f.earlyBird}" placeholder="Rp 500.000" required />
+                        <input type="text" id="sem-fee-eb-usd-${idx}" class="form-control adm-fee-input" value="${f.earlyBirdUsd || ''}" placeholder="$35" required />
+                      </div>
+                    </div>
+                    <div class="adm-fee-col">
+                      <span class="adm-fee-col-label">Regular</span>
+                      <div class="adm-fee-pair">
+                        <input type="text" id="sem-fee-reg-${idx}" class="form-control adm-fee-input" value="${f.regular}" placeholder="Rp 750.000" required />
+                        <input type="text" id="sem-fee-reg-usd-${idx}" class="form-control adm-fee-input" value="${f.regularUsd || ''}" placeholder="$50" required />
+                      </div>
+                    </div>
+                    <div class="adm-fee-col">
+                      <span class="adm-fee-col-label">On-Site</span>
+                      <div class="adm-fee-pair">
+                        <input type="text" id="sem-fee-onsite-${idx}" class="form-control adm-fee-input" value="${f.onSite}" placeholder="Rp 900.000" required />
+                        <input type="text" id="sem-fee-onsite-usd-${idx}" class="form-control adm-fee-input" value="${f.onSiteUsd || ''}" placeholder="$60" required />
+                      </div>
+                    </div>
+                  </div>
                 </div>`
                 )
                 .join('')}
@@ -2225,6 +2291,7 @@ async function hydrateAdminFromApi() {
       location: string
       dates: string
       dateRange: string
+      imageUrl?: string
       description: string
       submissionDeadline: string
       registrationOpen: boolean
@@ -2254,6 +2321,7 @@ async function hydrateAdminFromApi() {
       location: c.location,
       dates: c.dates,
       dateRange: c.dateRange || `${c.location.split(' ')[0]} • ${c.dates}`,
+      imageUrl: c.imageUrl || '',
       deadline: c.submissionDeadline || c.deadlines?.[0]?.date || '-',
       announcementDate: c.deadlines?.[1]?.date || '1 Nov 2026',
       cameraReadyDate: c.deadlines?.[2]?.date || '6 Nov 2026',
@@ -2331,6 +2399,9 @@ function closeModals() {
   state.editingReviewer = null
   state.editingSeminar = null
   state.editingSession = null
+  semImageDraftFile = null
+  semImageDraftPreview = ''
+  semImageDraftError = ''
   renderApp()
 }
 
@@ -2414,6 +2485,9 @@ function attachDashboardEvents(): void {
 
   document.getElementById('btn-add-seminar')?.addEventListener('click', () => {
     state.editingSeminar = null
+    semImageDraftFile = null
+    semImageDraftPreview = ''
+    semImageDraftError = ''
     state.modal = 'tambahSeminar'
     renderApp()
   })
@@ -2424,6 +2498,10 @@ function attachDashboardEvents(): void {
       const sem = seminarsData.find((s) => s.id === id)
       if (sem) {
         sem.registrationOpen = !sem.registrationOpen
+        apiRequest(`/api/conferences/${encodeURIComponent(sem.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ registrationOpen: sem.registrationOpen }),
+        }).catch(() => {})
         renderApp()
         showAdminToast(`Pendaftaran ${sem.shortName} kini ${sem.registrationOpen ? 'DIBUKA' : 'DITUTUP'}.`)
       }
@@ -2436,6 +2514,9 @@ function attachDashboardEvents(): void {
       const sem = seminarsData.find((s) => s.id === id)
       if (sem) {
         state.editingSeminar = { ...sem }
+        semImageDraftFile = null
+        semImageDraftPreview = sem.imageUrl || ''
+        semImageDraftError = ''
         state.modal = 'editSeminar'
         renderApp()
       }
@@ -2447,14 +2528,72 @@ function attachDashboardEvents(): void {
       const id = btn.getAttribute('data-id')
       const idx = seminarsData.findIndex((s) => s.id === id)
       if (idx !== -1 && confirm(`Hapus seminar "${seminarsData[idx].shortName}"?`)) {
+        const deletedId = seminarsData[idx].id
         seminarsData.splice(idx, 1)
+        apiRequest(`/api/conferences/${encodeURIComponent(deletedId)}`, { method: 'DELETE' }).catch(() => {})
         renderApp()
         showAdminToast('Data seminar berhasil dihapus.')
       }
     })
   })
 
-  document.getElementById('form-save-seminar')?.addEventListener('submit', (e) => {
+  const updateSemImagePreviewDom = (previewSrc: string, errMsg = '') => {
+    const wrap = document.getElementById('sem-image-preview-wrap')
+    const pickBtn = document.getElementById('btn-sem-pick-image')
+    const removeBtn = document.getElementById('btn-sem-remove-image') as HTMLButtonElement | null
+    const errEl = document.getElementById('sem-image-error')
+    if (wrap) {
+      wrap.innerHTML = previewSrc
+        ? `<img src="${previewSrc}" alt="Preview Gambar Seminar" />`
+        : `<div class="adm-sem-pic-placeholder">Belum ada gambar</div>`
+    }
+    if (pickBtn) pickBtn.textContent = previewSrc ? 'Ganti Picture' : '+ Add Picture'
+    if (removeBtn) removeBtn.style.display = previewSrc ? '' : 'none'
+    if (errEl) {
+      errEl.textContent = errMsg
+      errEl.style.display = errMsg ? 'block' : 'none'
+    }
+  }
+
+  document.getElementById('btn-sem-pick-image')?.addEventListener('click', () => {
+    ;(document.getElementById('sem-image-input') as HTMLInputElement | null)?.click()
+  })
+
+  document.getElementById('sem-image-input')?.addEventListener('change', (e) => {
+    const input = e.target as HTMLInputElement
+    const file = input.files?.[0]
+    if (!file) return
+    const isValidType =
+      /^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.type || '') ||
+      /\.(jpe?g|png|webp|gif)$/i.test(file.name || '')
+    if (!isValidType) {
+      semImageDraftError = 'Format gambar tidak valid. Pilih file JPG, PNG, WEBP, atau GIF.'
+      updateSemImagePreviewDom(semImageDraftPreview, semImageDraftError)
+      input.value = ''
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      semImageDraftError = 'Ukuran gambar melebihi batas maksimal 5 MB.'
+      updateSemImagePreviewDom(semImageDraftPreview, semImageDraftError)
+      input.value = ''
+      return
+    }
+    semImageDraftError = ''
+    semImageDraftFile = file
+    semImageDraftPreview = URL.createObjectURL(file)
+    updateSemImagePreviewDom(semImageDraftPreview, '')
+  })
+
+  document.getElementById('btn-sem-remove-image')?.addEventListener('click', () => {
+    semImageDraftFile = null
+    semImageDraftPreview = ''
+    semImageDraftError = ''
+    const input = document.getElementById('sem-image-input') as HTMLInputElement | null
+    if (input) input.value = ''
+    updateSemImagePreviewDom('', '')
+  })
+
+  document.getElementById('form-save-seminar')?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const shortName = (document.getElementById('sem-short') as HTMLInputElement)?.value.trim()
     const title = (document.getElementById('sem-title') as HTMLInputElement)?.value.trim()
@@ -2473,12 +2612,15 @@ function attachDashboardEvents(): void {
     const cfpRequirements = (document.getElementById('sem-cfp-reqs') as HTMLTextAreaElement)?.value.split('\n').map((t) => t.trim()).filter(Boolean)
     const terms = (document.getElementById('sem-terms') as HTMLTextAreaElement)?.value.split('\n').map((t) => t.trim()).filter(Boolean)
 
-    const feeCategories = ['Mahasiswa', 'Akademisi', 'Profesional', 'Pendengar']
-    const fees: SeminarFeeItem[] = feeCategories.map((cat, idx) => ({
-      category: cat,
+    const feeCards = Array.from(document.querySelectorAll<HTMLElement>('.adm-fee-card'))
+    const fees: SeminarFeeItem[] = feeCards.map((card, idx) => ({
+      category: card.dataset.feeCat || `Kategori ${idx + 1}`,
       earlyBird: (document.getElementById(`sem-fee-eb-${idx}`) as HTMLInputElement)?.value.trim() || '-',
+      earlyBirdUsd: (document.getElementById(`sem-fee-eb-usd-${idx}`) as HTMLInputElement)?.value.trim() || '-',
       regular: (document.getElementById(`sem-fee-reg-${idx}`) as HTMLInputElement)?.value.trim() || '-',
+      regularUsd: (document.getElementById(`sem-fee-reg-usd-${idx}`) as HTMLInputElement)?.value.trim() || '-',
       onSite: (document.getElementById(`sem-fee-onsite-${idx}`) as HTMLInputElement)?.value.trim() || '-',
+      onSiteUsd: (document.getElementById(`sem-fee-onsite-usd-${idx}`) as HTMLInputElement)?.value.trim() || '-',
     }))
 
     const tlLabels = ['Call for Paper', 'Batas Submit', 'Review', 'Konferensi']
@@ -2487,6 +2629,18 @@ function attachDashboardEvents(): void {
       date: (document.getElementById(`sem-tl-date-${idx}`) as HTMLInputElement)?.value.trim() || '-',
       status: ((document.getElementById(`sem-tl-status-${idx}`) as HTMLSelectElement)?.value || 'upcoming') as SeminarTimelineStep['status'],
     }))
+
+    let finalImageUrl = semImageDraftPreview
+    if (semImageDraftFile) {
+      try {
+        const uploaded = await apiUploadImage(semImageDraftFile)
+        finalImageUrl = uploaded.url
+      } catch (err) {
+        semImageDraftError = err instanceof Error ? err.message : 'Gagal mengunggah gambar seminar.'
+        updateSemImagePreviewDom(semImageDraftPreview, semImageDraftError)
+        return
+      }
+    }
 
     if (state.editingSeminar) {
       const target = seminarsData.find((s) => s.id === state.editingSeminar!.id)
@@ -2497,6 +2651,7 @@ function attachDashboardEvents(): void {
         target.dates = dates
         target.dateRange = dateRange
         target.location = location
+        target.imageUrl = finalImageUrl
         target.deadline = deadline
         target.announcementDate = announcementDate
         target.cameraReadyDate = cameraReadyDate
@@ -2509,32 +2664,38 @@ function attachDashboardEvents(): void {
         target.registrationTerms = terms
         target.fees = fees
         target.timeline = timeline
-        apiRequest(`/api/conferences/${encodeURIComponent(target.id)}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            shortName,
-            title,
-            tagline,
-            dates,
-            dateRange,
-            location,
-            submissionDeadline: deadline,
-            deadlines: [
-              { label: 'Batas submission', date: deadline, status: 'urgent' },
-              { label: 'Pengumuman', date: announcementDate, status: 'soon' },
-              { label: 'Camera ready', date: cameraReadyDate, status: 'normal' },
-              { label: 'Konferensi', date: conferenceStartDate, status: 'normal' },
-            ],
-            registrationOpen: regOpen,
-            description: desc,
-            topics: target.topics,
-            cfpSummary,
-            cfpRequirements,
-            registrationTerms: terms,
-            fees,
-            timeline,
-          }),
-        }).catch(() => {})
+        try {
+          await apiRequest(`/api/conferences/${encodeURIComponent(target.id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              shortName,
+              title,
+              tagline,
+              dates,
+              dateRange,
+              location,
+              imageUrl: finalImageUrl,
+              submissionDeadline: deadline,
+              deadlines: [
+                { label: 'Batas submission', date: deadline, status: 'urgent' },
+                { label: 'Pengumuman', date: announcementDate, status: 'soon' },
+                { label: 'Camera ready', date: cameraReadyDate, status: 'normal' },
+                { label: 'Konferensi', date: conferenceStartDate, status: 'normal' },
+              ],
+              registrationOpen: regOpen,
+              description: desc,
+              topics: target.topics,
+              cfpSummary,
+              cfpRequirements,
+              registrationTerms: terms,
+              fees,
+              timeline,
+            }),
+          })
+        } catch (err) {
+          showAdminToast(err instanceof Error ? err.message : 'Gagal menyimpan seminar ke server.')
+          return
+        }
       }
       showAdminToast(`Seminar ${shortName} berhasil diperbarui!`)
     } else {
@@ -2546,6 +2707,7 @@ function attachDashboardEvents(): void {
         dates,
         dateRange,
         location,
+        imageUrl: finalImageUrl,
         deadline,
         announcementDate,
         cameraReadyDate,
@@ -2560,19 +2722,24 @@ function attachDashboardEvents(): void {
         registrationOpen: regOpen,
       }
       seminarsData.push(newSem)
-      apiRequest('/api/conferences', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...newSem,
-          submissionDeadline: deadline,
-          deadlines: [
-            { label: 'Batas submission', date: deadline, status: 'urgent' },
-            { label: 'Pengumuman', date: announcementDate, status: 'soon' },
-            { label: 'Camera ready', date: cameraReadyDate, status: 'normal' },
-            { label: 'Konferensi', date: conferenceStartDate, status: 'normal' },
-          ],
-        }),
-      }).catch(() => {})
+      try {
+        await apiRequest('/api/conferences', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...newSem,
+            submissionDeadline: deadline,
+            deadlines: [
+              { label: 'Batas submission', date: deadline, status: 'urgent' },
+              { label: 'Pengumuman', date: announcementDate, status: 'soon' },
+              { label: 'Camera ready', date: cameraReadyDate, status: 'normal' },
+              { label: 'Konferensi', date: conferenceStartDate, status: 'normal' },
+            ],
+          }),
+        })
+      } catch (err) {
+        showAdminToast(err instanceof Error ? err.message : 'Gagal menyimpan seminar ke server.')
+        return
+      }
       showAdminToast(`Seminar ${shortName} berhasil ditambahkan!`)
     }
     closeModals()

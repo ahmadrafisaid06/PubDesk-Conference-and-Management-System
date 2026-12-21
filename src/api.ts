@@ -29,6 +29,15 @@ export async function apiUploadPdf(file: File): Promise<UploadPdfResult> {
   })
 }
 
+export async function apiUploadImage(file: File): Promise<UploadPdfResult> {
+  const form = new FormData()
+  form.append('file', file)
+  return apiRequest<UploadPdfResult>('/api/uploads/image', {
+    method: 'POST',
+    body: form,
+  })
+}
+
 export async function apiSafeGet<T>(path: string): Promise<T | null> {
   try {
     return await apiRequest<T>(path)

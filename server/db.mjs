@@ -18,6 +18,38 @@ db.exec('PRAGMA journal_mode = WAL;')
 const schemaSql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf-8')
 db.exec(schemaSql)
 
+// Ensure image_url column exists on pre-existing SQLite databases
+const confColumns = db.prepare('PRAGMA table_info(conferences)').all()
+if (!confColumns.some((col) => col.name === 'image_url')) {
+  db.exec("ALTER TABLE conferences ADD COLUMN image_url TEXT NOT NULL DEFAULT '';")
+}
+
+// Backfill USD fee fields on pre-existing conferences when absent
+function estimateUsdFromIdr(idrStr) {
+  const digits = Number(String(idrStr || '').replace(/[^0-9]/g, ''))
+  if (!digits || Number.isNaN(digits)) return '$50'
+  const usd = Math.max(5, Math.round(digits / 15000 / 5) * 5)
+  return `$${usd}`
+}
+
+const existingConfs = db.prepare('SELECT id, fees_json FROM conferences').all()
+for (const row of existingConfs) {
+  try {
+    const fees = JSON.parse(row.fees_json || '[]')
+    if (Array.isArray(fees) && fees.length > 0 && fees.some((f) => f && f.earlyBirdUsd === undefined)) {
+      const migrated = fees.map((f) => ({
+        ...f,
+        earlyBirdUsd: f.earlyBirdUsd ?? estimateUsdFromIdr(f.earlyBird),
+        regularUsd: f.regularUsd ?? estimateUsdFromIdr(f.regular),
+        onSiteUsd: f.onSiteUsd ?? estimateUsdFromIdr(f.onSite),
+      }))
+      db.prepare('UPDATE conferences SET fees_json = ? WHERE id = ?').run(JSON.stringify(migrated), row.id)
+    }
+  } catch {
+    // ignore malformed fees_json
+  }
+}
+
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex')
   const derived = crypto.scryptSync(password, salt, 64).toString('hex')
