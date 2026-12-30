@@ -1,5 +1,7 @@
 import './admin.css'
-import { apiRequest, apiSafeGet, apiUploadImage } from './api'
+import { apiRequest, apiUploadImage, resolveApiUrl } from './api'
+import { hydratePdfPreviewContainers } from './pdfPreview'
+import { getSavedAuthSession, clearSavedAuthSession, saveAuthSession, appendAuthTokenToUrl } from './authSession'
 
 // ─────────────────────────────────────────
 // ICONS (Clean SVG icons matching screenshots)
@@ -145,6 +147,31 @@ interface SeminarItem {
   timeline: SeminarTimelineStep[]
   registrationOpen: boolean
   imageUrl?: string
+  paymentInfo?: string
+}
+
+interface TransactionItem {
+  id: string
+  invoiceNumber: string
+  registrationId: string
+  conferenceId: string
+  conferenceShortName: string
+  userEmail: string
+  userName: string
+  amount: string
+  currency: string
+  paymentMethod: string
+  senderName: string
+  transferDate: string
+  notes?: string
+  proofFile?: string
+  proofUrl?: string
+  status: 'Menunggu Pembayaran' | 'Menunggu Verifikasi' | 'Lunas' | 'Ditolak'
+  rejectionReason?: string
+  verifiedBy?: string
+  createdAt: string
+  paidAt?: string
+  verifiedAt?: string
 }
 
 interface ParticipantRegItem {
@@ -155,7 +182,16 @@ interface ParticipantRegItem {
   email: string
   institution: string
   category: string
-  status: 'Terdaftar' | 'Menunggu Verifikasi' | 'Dibatalkan'
+  participationType?: string
+  feeAmount?: string
+  status: 'Menunggu Pembayaran' | 'Menunggu Verifikasi' | 'Terdaftar' | 'Dibatalkan'
+  checkedIn?: boolean
+  checkedInAt?: string
+  attendanceProofFile?: string
+  attendanceProofUrl?: string
+  attendanceNotes?: string
+  attendanceSubmittedAt?: string
+  transaction?: TransactionItem
 }
 
 interface DecisionHistoryEntry {
@@ -182,6 +218,8 @@ interface SubmissionItem {
   revisionDeadline?: string
   finalFile?: string
   finalReturnedReason?: string
+  presenterPaid?: boolean
+  presenterRegStatus?: string
   status: PaperStatus
   date: string
   decisionNotes?: string
@@ -218,11 +256,14 @@ interface SessionItem {
 }
 
 interface MonitoringItem {
+  id?: number
   paperId: string
   reviewer: string
   assignedDate: string
   deadline: string
   status: 'Selesai' | 'Dalam proses' | 'Terlambat'
+  responseStatus?: 'pending' | 'accepted' | 'declined'
+  declineReason?: string
   scoreOrig?: number
   scoreMetod?: number
   scoreKej?: number
@@ -237,14 +278,31 @@ interface ActivityItem {
   isGreen: boolean
 }
 
+interface ManagedUserItem {
+  id: number
+  name: string
+  email: string
+  institution: string
+  role: 'author' | 'reviewer' | 'admin'
+  status: 'Aktif' | 'Nonaktif'
+  expertise?: string
+  createdAt?: string
+}
+
 // ─────────────────────────────────────────
 // STATE MANAGEMENT
 // ─────────────────────────────────────────
 interface AdminState {
   isLoggedIn: boolean
   currentTab: AdminTab
-  seminarsSubTab: 'daftar' | 'peserta'
+  seminarsSubTab: 'daftar' | 'peserta' | 'transaksi'
+  usersSearch: string
+  usersRoleFilter: string
   pesertaSeminarFilter: string
+  pesertaCategoryFilter: string
+  pesertaStatusFilter: string
+  trxSeminarFilter: string
+  trxStatusFilter: string
   submissionsSearch: string
   submissionsStatusFilter: string
   reviewerSearch: string
@@ -256,6 +314,8 @@ interface AdminState {
   selectedPublishIds: string[]
   modal:
     | 'tambahReviewer'
+    | 'tambahAkun'
+    | 'editAkun'
     | 'eksporData'
     | 'detailPaper'
     | 'editSubmission'
@@ -270,13 +330,24 @@ interface AdminState {
     | 'publicationModal'
     | 'returnFinalModal'
     | 'previewPaper'
+    | 'kirimPengingat'
+    | 'certificateModal'
+    | 'attendanceModal'
+    | 'transactionModal'
     | null
   activePaperDetail: SubmissionItem | null
+  activeCertificateParticipant: ParticipantRegItem | null
+  activeAttendanceParticipant: ParticipantRegItem | null
+  activeTransaction: TransactionItem | null
   editingSubmission: SubmissionItem | null
   editingReviewer: ReviewerItem | null
+  editingUser: ManagedUserItem | null
   editingSeminar: SeminarItem | null
   editingSession: SessionItem | null
   sessionsSubTab: 'sessions' | 'proceedings'
+  decisionPreviewDoc: 'manuscript' | 'revision' | 'final' | null
+  previewDocType: 'manuscript' | 'revision' | 'final'
+  previewBackModal: 'detailPaper' | 'decisionModal' | 'publicationModal'
 }
 
 const adminProfile = {
@@ -288,6 +359,11 @@ let adminMobileMenuOpen = false
 let semImageDraftFile: File | null = null
 let semImageDraftPreview = ''
 let semImageDraftError = ''
+let reminderTargetDraft: { reviewerName: string; status: string; paperId: string } = {
+  reviewerName: 'all',
+  status: 'all',
+  paperId: '',
+}
 
 const ADMIN_VIEW_STATE_KEY = 'pubdesk_admin_view_state_v1'
 
@@ -309,22 +385,28 @@ function saveAdminViewState(): void {
 }
 
 function restoreAdminViewState(): void {
+  const savedAuth = getSavedAuthSession('admin')
+  if (savedAuth?.user?.role === 'admin') {
+    state.isLoggedIn = true
+    adminProfile.name = savedAuth.user.name
+    adminProfile.email = savedAuth.user.email
+  } else {
+    state.isLoggedIn = false
+  }
   try {
     const raw = sessionStorage.getItem(ADMIN_VIEW_STATE_KEY)
     if (!raw) return
     const saved = JSON.parse(raw) as {
-      isLoggedIn?: boolean
       currentTab?: AdminTab
-      seminarsSubTab?: 'daftar' | 'peserta'
+      seminarsSubTab?: 'daftar' | 'peserta' | 'transaksi'
       sessionsSubTab?: 'sessions' | 'proceedings'
       adminProfile?: { name?: string; email?: string }
     }
-    if (typeof saved.isLoggedIn === 'boolean') state.isLoggedIn = saved.isLoggedIn
     if (saved.currentTab) state.currentTab = saved.currentTab
     if (saved.seminarsSubTab) state.seminarsSubTab = saved.seminarsSubTab
     if (saved.sessionsSubTab) state.sessionsSubTab = saved.sessionsSubTab
-    if (saved.adminProfile?.name) adminProfile.name = saved.adminProfile.name
-    if (saved.adminProfile?.email) adminProfile.email = saved.adminProfile.email
+    if (state.isLoggedIn && saved.adminProfile?.name) adminProfile.name = saved.adminProfile.name
+    if (state.isLoggedIn && saved.adminProfile?.email) adminProfile.email = saved.adminProfile.email
   } catch {
     // ignore invalid JSON
   }
@@ -334,7 +416,13 @@ const state: AdminState = {
   isLoggedIn: false,
   currentTab: 'dashboard',
   seminarsSubTab: 'daftar',
+  usersSearch: '',
+  usersRoleFilter: 'all',
   pesertaSeminarFilter: 'all',
+  pesertaCategoryFilter: 'all',
+  pesertaStatusFilter: 'all',
+  trxSeminarFilter: 'all',
+  trxStatusFilter: 'all',
   submissionsSearch: '',
   submissionsStatusFilter: 'all',
   reviewerSearch: '',
@@ -346,20 +434,29 @@ const state: AdminState = {
   selectedPublishIds: [],
   modal: null,
   activePaperDetail: null,
+  activeCertificateParticipant: null,
+  activeAttendanceParticipant: null,
+  activeTransaction: null,
   editingSubmission: null,
   editingReviewer: null,
+  editingUser: null,
   editingSeminar: null,
   editingSession: null,
   sessionsSubTab: 'sessions',
+  decisionPreviewDoc: null,
+  previewDocType: 'manuscript',
+  previewBackModal: 'detailPaper',
 }
 
 const seminarsData: SeminarItem[] = []
 const participantsData: ParticipantRegItem[] = []
+const transactionsData: TransactionItem[] = []
 const sessionsData: SessionItem[] = []
 const submissionsData: SubmissionItem[] = []
 const reviewersData: ReviewerItem[] = []
 const monitoringData: MonitoringItem[] = []
 const activitiesData: ActivityItem[] = []
+const usersData: ManagedUserItem[] = []
 
 function getStatusPillClass(status: PaperStatus): string {
   switch (status) {
@@ -406,6 +503,181 @@ function getReviewProgress(paperId: string) {
   return { total, done, isReady, label }
 }
 
+function isPaperEligibleForSession(s: SubmissionItem): boolean {
+  const hasFinalFile = Boolean(s.finalFile && s.finalFile.trim())
+  const isFinalStatus = s.status === 'Camera Ready' || s.status === 'Published'
+  return hasFinalFile && isFinalStatus
+}
+
+function getPresenterPaymentInfo(s: SubmissionItem): { paid: boolean; label: string } {
+  const matching = participantsData.find(
+    (p) =>
+      p.email.toLowerCase() === String(s.authorEmail || '').toLowerCase() &&
+      p.seminarName.toLowerCase() === String(s.conference || '').toLowerCase() &&
+      p.status !== 'Dibatalkan'
+  )
+  if (matching) {
+    return {
+      paid: matching.status === 'Terdaftar',
+      label: matching.status === 'Terdaftar' ? 'Pembayaran Lunas' : `Registrasi: ${matching.status}`,
+    }
+  }
+  if (s.presenterPaid) return { paid: true, label: 'Pembayaran Lunas' }
+  if (s.presenterRegStatus) return { paid: false, label: `Registrasi: ${s.presenterRegStatus}` }
+  return { paid: false, label: 'Belum Daftar / Bayar' }
+}
+
+const ID_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+const ID_MONTHS_FULL = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+]
+const MONTH_NAME_TO_NUM: Record<string, number> = {
+  jan: 1, januari: 1, january: 1,
+  feb: 2, februari: 2, february: 2,
+  mar: 3, maret: 3, march: 3,
+  apr: 4, april: 4,
+  mei: 5, may: 5,
+  jun: 6, juni: 6, june: 6,
+  jul: 7, juli: 7, july: 7,
+  agu: 8, ags: 8, agustus: 8, aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  okt: 10, oktober: 10, oct: 10, october: 10,
+  nov: 11, november: 11,
+  des: 12, desember: 12, dec: 12, december: 12,
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function parseIndonesianDateToIso(str?: string, fallbackIso = '2026-11-05'): string {
+  const raw = String(str || '').trim()
+  if (!raw) return fallbackIso
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
+  const dmy = raw.match(/(\d{1,2})\s+([a-zA-Z]+)(?:\s+(\d{4}))?/)
+  if (dmy) {
+    const day = Number(dmy[1])
+    const monthNum = MONTH_NAME_TO_NUM[dmy[2].toLowerCase()]
+    const year = Number(dmy[3] || 2026)
+    if (monthNum && day >= 1 && day <= 31) {
+      return `${year}-${pad2(monthNum)}-${pad2(day)}`
+    }
+  }
+  const parsed = new Date(raw)
+  if (!Number.isNaN(parsed.getTime())) {
+    return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`
+  }
+  return fallbackIso
+}
+
+function formatIsoToIndonesianDate(iso?: string, fallback = ''): string {
+  const raw = String(iso || '').trim()
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return raw || fallback
+  const year = Number(m[1])
+  const monthIdx = Number(m[2]) - 1
+  const day = Number(m[3])
+  return `${day} ${ID_MONTHS_SHORT[monthIdx] || 'Nov'} ${year}`
+}
+
+function parseDateRangeToIsoPair(
+  str?: string,
+  fallbackStart = '2026-11-12',
+  fallbackEnd = '2026-11-14'
+): { start: string; end: string } {
+  const raw = String(str || '').trim()
+  if (!raw) return { start: fallbackStart, end: fallbackEnd }
+  const sameMonth = raw.match(/^(\d{1,2})\s*[–-]\s*(\d{1,2})\s+([a-zA-Z]+)(?:\s+(\d{4}))?/)
+  if (sameMonth) {
+    const d1 = Number(sameMonth[1])
+    const d2 = Number(sameMonth[2])
+    const mNum = MONTH_NAME_TO_NUM[sameMonth[3].toLowerCase()]
+    const year = Number(sameMonth[4] || 2026)
+    if (mNum) {
+      return {
+        start: `${year}-${pad2(mNum)}-${pad2(d1)}`,
+        end: `${year}-${pad2(mNum)}-${pad2(d2)}`,
+      }
+    }
+  }
+  const twoParts = raw.split(/[–-]/).map((s) => s.trim())
+  if (twoParts.length === 2) {
+    const yearMatch = raw.match(/(\d{4})/)
+    const fallbackYr = yearMatch ? yearMatch[1] : '2026'
+    const s1 = /\d{4}/.test(twoParts[0]) ? twoParts[0] : `${twoParts[0]} ${fallbackYr}`
+    const s2 = /\d{4}/.test(twoParts[1]) ? twoParts[1] : `${twoParts[1]} ${fallbackYr}`
+    return {
+      start: parseIndonesianDateToIso(s1, fallbackStart),
+      end: parseIndonesianDateToIso(s2, fallbackEnd),
+    }
+  }
+  const single = parseIndonesianDateToIso(raw, fallbackStart)
+  return { start: single, end: single }
+}
+
+function formatDateRangeFromIsoPair(startIso: string, endIso: string): { dates: string; shortRange: string } {
+  const m1 = startIso.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  const m2 = (endIso || startIso).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m1 || !m2) {
+    const fallback = formatIsoToIndonesianDate(startIso, 'TBA')
+    return { dates: fallback, shortRange: fallback }
+  }
+  const y1 = Number(m1[1]), mon1 = Number(m1[2]) - 1, d1 = Number(m1[3])
+  const y2 = Number(m2[1]), mon2 = Number(m2[2]) - 1, d2 = Number(m2[3])
+  if (startIso === endIso || !endIso) {
+    return {
+      dates: `${d1} ${ID_MONTHS_FULL[mon1]} ${y1}`,
+      shortRange: `${d1} ${ID_MONTHS_SHORT[mon1]}`,
+    }
+  }
+  if (y1 === y2 && mon1 === mon2) {
+    return {
+      dates: `${d1}–${d2} ${ID_MONTHS_FULL[mon1]} ${y1}`,
+      shortRange: `${d1}–${d2} ${ID_MONTHS_SHORT[mon1]}`,
+    }
+  }
+  if (y1 === y2) {
+    return {
+      dates: `${d1} ${ID_MONTHS_SHORT[mon1]} – ${d2} ${ID_MONTHS_SHORT[mon2]} ${y1}`,
+      shortRange: `${d1} ${ID_MONTHS_SHORT[mon1]} – ${d2} ${ID_MONTHS_SHORT[mon2]}`,
+    }
+  }
+  return {
+    dates: `${d1} ${ID_MONTHS_SHORT[mon1]} ${y1} – ${d2} ${ID_MONTHS_SHORT[mon2]} ${y2}`,
+    shortRange: `${d1} ${ID_MONTHS_SHORT[mon1]} – ${d2} ${ID_MONTHS_SHORT[mon2]}`,
+  }
+}
+
+function parseSessionTimeToDatetimeLocal(str?: string, fallback = '2026-11-14T09:00'): string {
+  const raw = String(str || '').trim()
+  if (!raw) return fallback
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) return raw.slice(0, 16)
+  const datePart = parseIndonesianDateToIso(raw, fallback.slice(0, 10))
+  const timeMatch = raw.match(/(\d{1,2})[:.](\d{2})/)
+  const timePart = timeMatch ? `${pad2(Number(timeMatch[1]))}:${timeMatch[2]}` : fallback.slice(11, 16)
+  return `${datePart}T${timePart}`
+}
+
+function formatDatetimeLocalToSessionTime(dt?: string): string {
+  const raw = String(dt || '').trim()
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+  if (!m) return raw || '14 Nov • 09:00'
+  const monthIdx = Number(m[2]) - 1
+  const day = Number(m[3])
+  return `${day} ${ID_MONTHS_SHORT[monthIdx] || 'Nov'} • ${m[4]}:${m[5]}`
+}
+
 // ─────────────────────────────────────────
 // TOAST NOTIFICATION HELPER
 // ─────────────────────────────────────────
@@ -426,56 +698,6 @@ function showAdminToast(message: string) {
     toast.style.transition = 'opacity 0.3s ease'
     setTimeout(() => toast.remove(), 300)
   }, 3200)
-}
-
-// ─────────────────────────────────────────
-// RENDER: ADMIN LOGIN VIEW
-// ─────────────────────────────────────────
-let loginErrorMsg = ''
-
-function renderLoginView(): string {
-  return `
-    <div class="admin-login-wrapper">
-      <div class="admin-login-card">
-        <div class="login-brand-header">
-          <div class="login-brand-logo">P</div>
-          <h2 class="login-brand-title">PubDesk Admin Portal</h2>
-          <p class="login-brand-sub">
-            Masuk dengan akun Administrator untuk mengelola konferensi, submission, dan reviewer.
-          </p>
-        </div>
-
-        ${loginErrorMsg ? `<div class="login-error-box" id="login-error">${loginErrorMsg}</div>` : ''}
-
-        <form id="admin-login-form" autocomplete="on">
-          <div class="form-group">
-            <label class="form-label" for="adm-email">Email</label>
-            <input type="email" id="adm-email" name="email" class="form-control" required placeholder="nama@pubdesk.org" autocomplete="email" />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="adm-password">Kata Sandi</label>
-            <input type="password" id="adm-password" name="password" class="form-control" required placeholder="••••••••" autocomplete="current-password" />
-          </div>
-
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:22px; font-size:12.5px; color:#64748b;">
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-              <input type="checkbox" id="adm-remember" checked /> Ingat saya
-            </label>
-            <span style="color:#2563eb; cursor:pointer; font-weight:500;">Lupa kata sandi?</span>
-          </div>
-
-          <button type="submit" class="btn-login-submit" id="btn-submit-admin-login">
-            Masuk ke Dashboard Admin
-          </button>
-        </form>
-
-        <a href="/" class="login-back-link">
-          ← Kembali ke Beranda Utama PubDesk
-        </a>
-      </div>
-    </div>
-  `
 }
 
 // ─────────────────────────────────────────
@@ -553,8 +775,8 @@ function renderHeader(): string {
     title = 'Sessions & Publication'
     subtitle = 'Atur jadwal sesi presentasi serta kelola publikasi prosiding.'
   } else if (state.currentTab === 'settings') {
-    title = 'Pengaturan Akun Admin'
-    subtitle = 'Kelola profil administrator dan kata sandi akun Admin PubDesk.'
+    title = 'Pengaturan & Kelola Akun'
+    subtitle = 'Kelola seluruh akun pengguna terdaftar (Author, Reviewer, Admin) serta profil administrator.'
   }
 
   return `
@@ -573,7 +795,7 @@ function renderHeader(): string {
           ${icons.bell}
           <span style="position:absolute; top:7px; right:8px; width:6px; height:6px; background:#ef4444; border-radius:50%;"></span>
         </button>
-        <button class="header-avatar-btn" title="Profil Admin"></button>
+        <button class="header-avatar-btn" title="Profil Admin">AD</button>
       </div>
     </header>
   `
@@ -705,7 +927,7 @@ function renderSeminarsScreen(): string {
           <div style="display:flex; align-items:center; gap:10px;">
             ${
               sem.imageUrl
-                ? `<img src="${sem.imageUrl}" alt="${sem.shortName}" style="width:44px; height:30px; object-fit:cover; border-radius:6px; border:1px solid #e2e8f0; flex-shrink:0;" />`
+                ? `<img src="${resolveApiUrl(sem.imageUrl)}" alt="${sem.shortName}" style="width:44px; height:30px; object-fit:cover; border-radius:6px; border:1px solid #e2e8f0; flex-shrink:0;" />`
                 : `<div style="width:44px; height:30px; border-radius:6px; background:#f1f5f9; border:1px dashed #cbd5e1; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:10px; flex-shrink:0;">No Img</div>`
             }
             <span>${sem.shortName}</span>
@@ -750,15 +972,24 @@ function renderSeminarsScreen(): string {
         </table>
       </div>
     `
-  } else {
-    const filtered = participantsData.filter(
-      (p) => state.pesertaSeminarFilter === 'all' || p.seminarId === state.pesertaSeminarFilter
+  } else if (state.seminarsSubTab === 'peserta') {
+    const pesertaCategories = Array.from(
+      new Set(['Mahasiswa', 'Akademisi', 'Profesional', 'Pendengar', ...participantsData.map((p) => p.category).filter(Boolean)])
     )
+    const filtered = participantsData.filter((p) => {
+      if (state.pesertaSeminarFilter !== 'all' && p.seminarId !== state.pesertaSeminarFilter) return false
+      if (state.pesertaCategoryFilter !== 'all' && p.category !== state.pesertaCategoryFilter) return false
+      if (state.pesertaStatusFilter !== 'all' && p.status !== state.pesertaStatusFilter) return false
+      return true
+    })
     const rows = filtered
       .map(
         (p) => `
       <tr>
-        <td class="table-id-cell">${p.id}</td>
+        <td class="table-id-cell">
+          <div>${p.id}</div>
+          ${p.transaction?.invoiceNumber ? `<div style="font-size:11px; color:#64748b; font-weight:500;">${p.transaction.invoiceNumber}</div>` : ''}
+        </td>
         <td class="table-title-cell">
           ${p.name}
           <div style="font-size:12px; color:#64748b; font-weight:400;">${p.email}</div>
@@ -767,14 +998,52 @@ function renderSeminarsScreen(): string {
         <td>${p.seminarName}</td>
         <td>${p.category}</td>
         <td>
-          <select class="filter-select sel-peserta-status" data-id="${p.id}" style="height:32px; min-width:135px; font-size:12px; padding:4px 8px;">
-            <option value="Terdaftar" ${p.status === 'Terdaftar' ? 'selected' : ''}>Terdaftar</option>
+          <select class="filter-select sel-peserta-status" data-id="${p.id}" style="height:32px; min-width:155px; font-size:12px; padding:4px 8px;">
+            <option value="Menunggu Pembayaran" ${p.status === 'Menunggu Pembayaran' ? 'selected' : ''}>Menunggu Pembayaran</option>
             <option value="Menunggu Verifikasi" ${p.status === 'Menunggu Verifikasi' ? 'selected' : ''}>Menunggu Verifikasi</option>
+            <option value="Terdaftar" ${p.status === 'Terdaftar' ? 'selected' : ''}>Terdaftar</option>
             <option value="Dibatalkan" ${p.status === 'Dibatalkan' ? 'selected' : ''}>Dibatalkan</option>
           </select>
         </td>
         <td>
-          <button class="btn-action-delete btn-peserta-delete" data-id="${p.id}">${icons.trash} <span>Hapus</span></button>
+          <div style="display:flex; flex-direction:column; gap:5px; align-items:flex-start;">
+            ${
+              p.status === 'Terdaftar'
+                ? `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    <button type="button" class="btn-action-edit btn-peserta-checkin" data-id="${p.id}" style="${
+                      p.checkedIn ? 'background:#dcfce7; color:#15803d; border-color:#86efac;' : ''
+                    }">
+                      ${p.checkedIn ? 'Hadir ✓' : 'Check-In'}
+                    </button>
+                    ${
+                      p.attendanceProofUrl
+                        ? `<button type="button" class="btn-action-edit btn-peserta-attendance" data-id="${p.id}" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">
+                            Lihat SS Hadir
+                          </button>`
+                        : ''
+                    }
+                  </div>`
+                : `<span style="font-size:12px; color:#94a3b8;">-</span>`
+            }
+            ${
+              p.status === 'Terdaftar' && p.attendanceProofUrl && !p.checkedIn
+                ? `<span style="font-size:11px; color:#0284c7; font-weight:600;">SS terkirim (${p.attendanceSubmittedAt || 'Baru'})</span>`
+                : p.status === 'Terdaftar' && !p.attendanceProofUrl && !p.checkedIn
+                  ? `<span style="font-size:11px; color:#94a3b8;">Belum kirim SS hadir</span>`
+                  : ''
+            }
+            ${p.checkedIn && p.checkedInAt ? `<span style="font-size:11px; color:#64748b;">Check-in: ${p.checkedInAt}</span>` : ''}
+          </div>
+        </td>
+        <td>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${
+              p.status === 'Terdaftar' && p.checkedIn
+                ? `<button type="button" class="btn-action-edit btn-peserta-cert" data-id="${p.id}">Sertifikat</button>`
+                : ''
+            }
+            <button class="btn-action-delete btn-peserta-delete" data-id="${p.id}">${icons.trash} <span>Hapus</span></button>
+          </div>
         </td>
       </tr>`
       )
@@ -782,10 +1051,21 @@ function renderSeminarsScreen(): string {
 
     content = `
       <div class="controls-bar" style="margin-bottom:14px;">
-        <div class="controls-left">
+        <div class="controls-left" style="display:flex; gap:10px; flex-wrap:wrap;">
           <select class="filter-select" id="select-peserta-seminar">
             <option value="all" ${state.pesertaSeminarFilter === 'all' ? 'selected' : ''}>Semua Seminar</option>
             ${seminarsData.map((s) => `<option value="${s.id}" ${state.pesertaSeminarFilter === s.id ? 'selected' : ''}>${s.shortName}</option>`).join('')}
+          </select>
+          <select class="filter-select" id="select-peserta-category">
+            <option value="all" ${state.pesertaCategoryFilter === 'all' ? 'selected' : ''}>Semua Kategori</option>
+            ${pesertaCategories.map((c) => `<option value="${c}" ${state.pesertaCategoryFilter === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select>
+          <select class="filter-select" id="select-peserta-status">
+            <option value="all" ${state.pesertaStatusFilter === 'all' ? 'selected' : ''}>Semua Status Pendaftaran</option>
+            <option value="Menunggu Pembayaran" ${state.pesertaStatusFilter === 'Menunggu Pembayaran' ? 'selected' : ''}>Menunggu Pembayaran</option>
+            <option value="Menunggu Verifikasi" ${state.pesertaStatusFilter === 'Menunggu Verifikasi' ? 'selected' : ''}>Menunggu Verifikasi</option>
+            <option value="Terdaftar" ${state.pesertaStatusFilter === 'Terdaftar' ? 'selected' : ''}>Terdaftar</option>
+            <option value="Dibatalkan" ${state.pesertaStatusFilter === 'Dibatalkan' ? 'selected' : ''}>Dibatalkan</option>
           </select>
         </div>
       </div>
@@ -793,28 +1073,114 @@ function renderSeminarsScreen(): string {
         <table class="adm-table">
           <thead>
             <tr>
-              <th>ID</th>
+              <th>ID &amp; INVOICE</th>
               <th>PESERTA</th>
               <th>INSTITUSI</th>
               <th>SEMINAR</th>
               <th>KATEGORI</th>
               <th>STATUS</th>
+              <th>KEHADIRAN</th>
               <th>AKSI</th>
             </tr>
           </thead>
           <tbody>
-            ${rows || `<tr><td colspan="7" style="text-align:center; padding:32px; color:#94a3b8;">Belum ada peserta terdaftar.</td></tr>`}
+            ${rows || `<tr><td colspan="8" style="text-align:center; padding:32px; color:#94a3b8;">Belum ada peserta terdaftar.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    `
+  } else {
+    const filteredTrx = transactionsData.filter((t) => {
+      if (state.trxSeminarFilter !== 'all' && t.conferenceId !== state.trxSeminarFilter) return false
+      if (state.trxStatusFilter !== 'all' && t.status !== state.trxStatusFilter) return false
+      return true
+    })
+
+    const getTrxPillClass = (s: TransactionItem['status']) => {
+      if (s === 'Lunas') return 'accepted'
+      if (s === 'Menunggu Verifikasi') return 'submitted'
+      if (s === 'Ditolak') return 'rejected'
+      return 'revision-required'
+    }
+
+    const trxRows = filteredTrx
+      .map(
+        (t) => `
+      <tr>
+        <td class="table-id-cell">
+          <div>${t.invoiceNumber}</div>
+          <div style="font-size:11px; color:#64748b; font-weight:500;">${t.id} • ${t.registrationId}</div>
+        </td>
+        <td class="table-title-cell">
+          ${t.userName}
+          <div style="font-size:12px; color:#64748b; font-weight:400;">${t.userEmail}</div>
+        </td>
+        <td>${t.conferenceShortName}</td>
+        <td style="font-weight:700; color:#0f172a;">${t.amount}</td>
+        <td>
+          <div style="font-size:12.5px; color:#1e293b;">${t.paymentMethod}</div>
+          <div style="font-size:11.5px; color:#64748b;">${t.senderName ? `Pengirim: ${t.senderName}` : 'Belum transfer'}</div>
+        </td>
+        <td>
+          <span class="status-pill ${getTrxPillClass(t.status)}">${t.status}</span>
+          ${t.verifiedAt ? `<div style="font-size:11px; color:#64748b; margin-top:3px;">${t.verifiedAt}</div>` : ''}
+        </td>
+        <td>
+          <button type="button" class="btn-action-edit btn-trx-inspect" data-id="${t.id}">
+            ${t.status === 'Menunggu Verifikasi' ? 'Verifikasi Bukti' : 'Detail / Bukti'}
+          </button>
+        </td>
+      </tr>`
+      )
+      .join('')
+
+    content = `
+      <div class="controls-bar" style="margin-bottom:14px;">
+        <div class="controls-left" style="display:flex; gap:10px; flex-wrap:wrap;">
+          <select class="filter-select" id="select-trx-seminar">
+            <option value="all" ${state.trxSeminarFilter === 'all' ? 'selected' : ''}>Semua Seminar</option>
+            ${seminarsData.map((s) => `<option value="${s.id}" ${state.trxSeminarFilter === s.id ? 'selected' : ''}>${s.shortName}</option>`).join('')}
+          </select>
+          <select class="filter-select" id="select-trx-status">
+            <option value="all" ${state.trxStatusFilter === 'all' ? 'selected' : ''}>Semua Status Pembayaran</option>
+            <option value="Menunggu Verifikasi" ${state.trxStatusFilter === 'Menunggu Verifikasi' ? 'selected' : ''}>Menunggu Verifikasi</option>
+            <option value="Menunggu Pembayaran" ${state.trxStatusFilter === 'Menunggu Pembayaran' ? 'selected' : ''}>Menunggu Pembayaran</option>
+            <option value="Lunas" ${state.trxStatusFilter === 'Lunas' ? 'selected' : ''}>Lunas</option>
+            <option value="Ditolak" ${state.trxStatusFilter === 'Ditolak' ? 'selected' : ''}>Ditolak</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-card">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th>INVOICE</th>
+              <th>PESERTA</th>
+              <th>SEMINAR</th>
+              <th>NOMINAL</th>
+              <th>METODE &amp; PENGIRIM</th>
+              <th>STATUS</th>
+              <th>AKSI</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${trxRows || `<tr><td colspan="7" style="text-align:center; padding:32px; color:#94a3b8;">Belum ada transaksi pembayaran seminar.</td></tr>`}
           </tbody>
         </table>
       </div>
     `
   }
 
+  const pendingTrxCount = transactionsData.filter((t) => t.status === 'Menunggu Verifikasi').length
+
   return `
     <div class="sessions-tabs-bar">
       <div class="sessions-tabs-left">
         <button class="sessions-tab-item ${state.seminarsSubTab === 'daftar' ? 'active' : ''}" data-sem-tab="daftar">Daftar Seminar</button>
         <button class="sessions-tab-item ${state.seminarsSubTab === 'peserta' ? 'active' : ''}" data-sem-tab="peserta">Peserta Terdaftar (${participantsData.length})</button>
+        <button class="sessions-tab-item ${state.seminarsSubTab === 'transaksi' ? 'active' : ''}" data-sem-tab="transaksi">
+          Transaksi &amp; Pembayaran (${transactionsData.length})${pendingTrxCount > 0 ? ` <span class="badge-pill badge-revision" style="margin-left:6px; font-size:11px; padding:2px 7px; background:#fef3c7; color:#b45309; border-radius:999px;">${pendingTrxCount} baru</span>` : ''}
+        </button>
       </div>
       ${state.seminarsSubTab === 'daftar' ? `<button class="btn-dark" id="btn-add-seminar" style="height:38px; padding:0 18px;">Tambah Seminar</button>` : ''}
     </div>
@@ -1024,14 +1390,33 @@ function renderMonitoringScreen(): string {
       if (item.status === 'Selesai') badgeClass = 'selesai'
       else if (item.status === 'Terlambat') badgeClass = 'terlambat'
 
+      const respHtml =
+        item.responseStatus === 'declined'
+          ? `<div style="margin-top:4px; font-size:11.5px; color:#b91c1c; font-weight:600;">Ditolak Reviewer: ${item.declineReason || 'COI'}</div>`
+          : item.responseStatus === 'pending'
+            ? `<div style="margin-top:4px; font-size:11.5px; color:#b45309;">Menunggu konfirmasi kesediaan</div>`
+            : `<div style="margin-top:4px; font-size:11.5px; color:#15803d;">Tugas diterima</div>`
+
       return `
       <tr>
         <td class="table-id-cell">${item.paperId}</td>
-        <td class="table-title-cell">${item.reviewer}</td>
+        <td class="table-title-cell">
+          ${item.reviewer}
+          ${respHtml}
+        </td>
         <td>${item.assignedDate}</td>
         <td>${item.deadline}</td>
         <td>
           <span class="status-pill ${badgeClass}">${item.status}</span>
+        </td>
+        <td>
+          ${
+            item.status !== 'Selesai'
+              ? `<button type="button" class="btn-action-edit btn-row-remind" data-paper-id="${item.paperId}" data-reviewer="${item.reviewer}">
+                  Ingatkan
+                </button>`
+              : `<span style="font-size:12px; color:#94a3b8;">Sudah selesai</span>`
+          }
         </td>
       </tr>
     `
@@ -1066,10 +1451,11 @@ function renderMonitoringScreen(): string {
             <th>DITUGASKAN</th>
             <th>DEADLINE</th>
             <th>STATUS</th>
+            <th>AKSI</th>
           </tr>
         </thead>
         <tbody>
-          ${rowsHtml || `<tr><td colspan="5" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada data monitoring review yang sesuai.</td></tr>`}
+          ${rowsHtml || `<tr><td colspan="6" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada data monitoring review yang sesuai.</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -1310,17 +1696,23 @@ function renderSessionsScreen(): string {
     const pubRows = pubPool
       .map((sub) => {
         const badgeClass = getStatusPillClass(sub.status)
+        const payInfo = getPresenterPaymentInfo(sub)
         const isChecked = state.selectedPublishIds.includes(sub.id)
-        const canSelect = sub.status === 'Camera Ready'
+        const canSelect = sub.status === 'Camera Ready' && payInfo.paid
         return `
         <tr>
           <td style="width:40px;">
-            <input type="checkbox" class="chk-pub-paper" data-id="${sub.id}" ${isChecked ? 'checked' : ''} ${canSelect ? '' : 'disabled'} />
+            <input type="checkbox" class="chk-pub-paper" data-id="${sub.id}" ${isChecked ? 'checked' : ''} ${canSelect ? '' : 'disabled'} title="${!payInfo.paid ? 'Presenter belum melunasi pembayaran seminar' : ''}" />
           </td>
           <td class="table-id-cell">${sub.id}</td>
           <td class="table-title-cell">
             ${sub.title}
             <div style="font-size:11.5px; color:#64748b; font-weight:400;">${sub.author} • ${sub.affiliation}</div>
+            <div style="margin-top:4px;">
+              <span style="display:inline-block; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:${payInfo.paid ? '#dcfce7' : '#fef3c7'}; color:${payInfo.paid ? '#15803d' : '#b45309'};">
+                ${payInfo.paid ? '✓ ' : '⚠ '}${payInfo.label}
+              </span>
+            </div>
           </td>
           <td>${sub.finalFile || '<span style="color:#94a3b8;">Belum diunggah</span>'}</td>
           <td style="font-size:12px; color:#475569;">
@@ -1333,7 +1725,7 @@ function renderSessionsScreen(): string {
               <button class="btn-action-edit btn-pub-inspect" data-id="${sub.id}">Periksa &amp; Metadata</button>
               ${
                 sub.status === 'Camera Ready'
-                  ? `<button class="btn-dark btn-pub-publish" data-id="${sub.id}" style="height:28px; padding:0 10px; font-size:12px;">Publish</button>
+                  ? `<button class="btn-dark btn-pub-publish" data-id="${sub.id}" ${payInfo.paid ? '' : 'disabled'} style="height:28px; padding:0 10px; font-size:12px; ${payInfo.paid ? '' : 'opacity:0.5; cursor:not-allowed;'}" title="${payInfo.paid ? 'Terbitkan ke Prosiding' : 'Menunggu pelunasan registrasi presenter'}">Publish</button>
                      <button class="btn-action-delete btn-pub-return" data-id="${sub.id}">Kembalikan</button>`
                   : sub.status === 'Accepted'
                   ? `<button class="btn-action-delete btn-pub-return" data-id="${sub.id}">Kembalikan</button>`
@@ -1389,41 +1781,186 @@ function renderSessionsScreen(): string {
 }
 
 // ─────────────────────────────────────────
-// SCREEN 8: SETTINGS
+// SCREEN 8: SETTINGS & KELOLA SEMUA AKUN
 // ─────────────────────────────────────────
 function renderSettingsScreen(): string {
+  const totalUsers = usersData.length
+  const authorCount = usersData.filter((u) => u.role === 'author').length
+  const reviewerCount = usersData.filter((u) => u.role === 'reviewer').length
+  const adminCount = usersData.filter((u) => u.role === 'admin').length
+
+  const q = state.usersSearch.trim().toLowerCase()
+  const filteredUsers = usersData.filter((u) => {
+    const matchSearch =
+      !q ||
+      u.name.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.institution.toLowerCase().includes(q)
+    const matchRole = state.usersRoleFilter === 'all' || u.role === state.usersRoleFilter
+    return matchSearch && matchRole
+  })
+
+  const getRolePill = (role: ManagedUserItem['role']) => {
+    if (role === 'admin') {
+      return '<span class="status-pill" style="background:#0f172a; color:#ffffff;">Admin</span>'
+    }
+    if (role === 'reviewer') {
+      return '<span class="status-pill submitted">Reviewer</span>'
+    }
+    return '<span class="status-pill accepted">Author</span>'
+  }
+
+  const rowsHtml = filteredUsers
+    .map((u) => {
+      const isCurrentAdmin = u.email.toLowerCase() === adminProfile.email.toLowerCase()
+      return `
+      <tr>
+        <td class="table-id-cell">#${u.id}</td>
+        <td class="table-title-cell">
+          ${u.name} ${isCurrentAdmin ? '<span style="font-size:11px; color:#0284c7; font-weight:600;">(Akun Anda)</span>' : ''}
+          <div style="font-size:12px; color:#64748b; font-weight:400;">${u.email}</div>
+        </td>
+        <td>
+          ${u.institution}
+          ${u.role === 'reviewer' && u.expertise ? `<div style="font-size:11.5px; color:#64748b;">Bidang: ${u.expertise}</div>` : ''}
+        </td>
+        <td>${getRolePill(u.role)}</td>
+        <td>
+          <span class="status-pill ${u.status === 'Aktif' ? 'aktif' : 'nonaktif'}">${u.status}</span>
+        </td>
+        <td>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-action-edit btn-user-edit" data-id="${u.id}">
+              ${icons.edit} <span>Edit / Reset Sandi</span>
+            </button>
+            ${
+              isCurrentAdmin
+                ? ''
+                : `<button class="btn-action-delete btn-user-delete" data-id="${u.id}">
+                    ${icons.trash} <span>Hapus</span>
+                  </button>`
+            }
+          </div>
+        </td>
+      </tr>`
+    })
+    .join('')
+
   return `
-    <div class="table-card adm-settings-card" style="max-width: 620px; width: 100%;">
-      <h3 style="font-size: 16px; margin-bottom: 6px; color:#0f172a;">Profil Akun Administrator</h3>
-      <p style="color:#64748b; font-size: 13px; margin-bottom: 24px;">
-        Sesuaikan profil data diri dan kata sandi akun administrator PubDesk.
-      </p>
-
-      <form id="form-admin-settings">
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Nama Administrator</label>
-          <input type="text" id="admin-set-name" class="form-control" value="${adminProfile.name}" required />
+      <div class="kpi-grid" style="margin-bottom:20px;">
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap">${icons.reviewers}</div>
+          <div class="kpi-value">${totalUsers}</div>
+          <div class="kpi-label">Total Akun Terdaftar</div>
         </div>
-
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Email Administrator</label>
-          <input type="email" id="admin-set-email" class="form-control" value="${adminProfile.email}" required />
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap">${icons.submissions}</div>
+          <div class="kpi-value">${authorCount}</div>
+          <div class="kpi-label">Akun Author</div>
         </div>
-
-        <div class="form-group" style="margin-bottom: 16px;">
-          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Kata Sandi Baru (Opsional)</label>
-          <input type="password" id="admin-set-new-password" class="form-control" placeholder="Biarkan kosong jika tidak ingin mengubah" />
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap">${icons.monitoring}</div>
+          <div class="kpi-value">${reviewerCount}</div>
+          <div class="kpi-label">Akun Reviewer</div>
         </div>
-
-        <div class="form-group" style="margin-bottom: 24px;">
-          <label class="form-label" style="font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 6px; display: block;">Konfirmasi Kata Sandi Baru</label>
-          <input type="password" id="admin-set-confirm-password" class="form-control" placeholder="Ulangi kata sandi baru" />
+        <div class="kpi-card">
+          <div class="kpi-icon-wrap">${icons.settings}</div>
+          <div class="kpi-value">${adminCount}</div>
+          <div class="kpi-label">Akun Admin</div>
         </div>
+      </div>
 
-        <button type="submit" class="btn-dark" style="margin-top: 4px;">
-          Simpan Perubahan
-        </button>
-      </form>
+      <div class="controls-bar">
+        <div class="controls-left">
+          <div class="search-input-wrap">
+            <input type="text" class="search-input" id="input-users-search" placeholder="Cari nama, email, atau institusi akun" value="${state.usersSearch}" />
+          </div>
+          <select class="filter-select" id="select-users-role">
+            <option value="all" ${state.usersRoleFilter === 'all' ? 'selected' : ''}>Semua Role</option>
+            <option value="author" ${state.usersRoleFilter === 'author' ? 'selected' : ''}>Author</option>
+            <option value="reviewer" ${state.usersRoleFilter === 'reviewer' ? 'selected' : ''}>Reviewer</option>
+            <option value="admin" ${state.usersRoleFilter === 'admin' ? 'selected' : ''}>Admin</option>
+          </select>
+        </div>
+        <button class="btn-dark" id="btn-add-user" style="height:40px; padding:0 18px;">+ Tambah Akun</button>
+      </div>
+
+      <div class="table-card">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>NAMA &amp; EMAIL</th>
+              <th>INSTITUSI</th>
+              <th>ROLE</th>
+              <th>STATUS</th>
+              <th>AKSI</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="6" style="text-align:center; padding:32px; color:#94a3b8;">Tidak ada akun yang sesuai filter.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+  `
+}
+
+type AdminDocType = 'manuscript' | 'revision' | 'final'
+
+let decisionFormDraft: { paperId: string; status: PaperStatus; notes: string; deadline: string } | null = null
+
+function getAdminAvailableDocs(sub: SubmissionItem): Array<{ type: AdminDocType; label: string; filename: string }> {
+  const docs: Array<{ type: AdminDocType; label: string; filename: string }> = [
+    { type: 'manuscript', label: 'Manuskrip Awal', filename: sub.manuscriptFile },
+  ]
+  if (sub.revisionFile) {
+    docs.push({ type: 'revision', label: 'File Revisi Author', filename: sub.revisionFile })
+  }
+  if (sub.finalFile) {
+    docs.push({ type: 'final', label: 'Final Paper', filename: sub.finalFile })
+  }
+  return docs
+}
+
+function getAdminDocDownloadUrl(paperId: string, docType: AdminDocType, inline = false): string {
+  const baseUrl = `/api/submissions/${encodeURIComponent(paperId)}/download?type=${docType}${inline ? '&inline=1' : ''}`
+  return inline ? baseUrl : appendAuthTokenToUrl(baseUrl)
+}
+
+function renderAdminPdfBox(sub: SubmissionItem, requestedDoc: AdminDocType, mode: 'inline' | 'modal'): string {
+  const docs = getAdminAvailableDocs(sub)
+  const activeDoc = docs.find((d) => d.type === requestedDoc) || docs[0]
+  const inlineUrl = getAdminDocDownloadUrl(sub.id, activeDoc.type, true)
+  const tabClass = mode === 'inline' ? 'btn-dec-switch-doc' : 'btn-preview-switch-doc'
+  const viewerClass = mode === 'modal' ? 'pdf-canvas-viewer pdf-canvas-viewer-modal' : 'pdf-canvas-viewer pdf-canvas-viewer-inline'
+
+  return `
+    <div class="adm-pdf-box">
+      <div class="adm-pdf-box-head">
+        <div class="adm-pdf-tabs">
+          ${docs
+            .map(
+              (d) =>
+                `<button type="button" class="adm-pdf-tab ${tabClass} ${d.type === activeDoc.type ? 'active' : ''}" data-doc="${d.type}">${d.label}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="adm-pdf-meta">
+          <span class="adm-pdf-filename" title="${activeDoc.filename}">${activeDoc.filename}</span>
+          <div class="adm-pdf-actions">
+            ${
+              mode === 'inline'
+                ? `<button type="button" class="btn-action-edit btn-adm-open-preview" data-doc="${activeDoc.type}" data-back="decisionModal">Perbesar</button>
+                   <button type="button" class="btn-action-edit" id="btn-dec-hide-preview">Sembunyikan</button>`
+                : `<button type="button" class="btn-action-edit btn-adm-open-newtab" data-doc="${activeDoc.type}">Tab Baru</button>`
+            }
+            <button type="button" class="btn-action-edit btn-adm-download-doc" data-doc="${activeDoc.type}">Unduh</button>
+          </div>
+        </div>
+      </div>
+      <div class="adm-pdf-frame-wrap">
+        <div class="${viewerClass}" data-pdf-url="${inlineUrl}" aria-label="Pratinjau ${activeDoc.label} (${sub.id})"></div>
+      </div>
     </div>
   `
 }
@@ -1459,10 +1996,30 @@ function renderModals(): string {
             </div>
             <div><strong>Author:</strong> ${sub.author} (${sub.authorEmail}) — ${sub.affiliation}</div>
             <div style="margin-top:6px;"><strong>Abstrak:</strong> ${sub.abstract}</div>
-            <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span><strong>File Makalah:</strong> ${sub.manuscriptFile}</span>
-              <button type="button" class="btn-action-edit" id="btn-adm-preview-file">Pratinjau File</button>
-              <button type="button" class="btn-action-edit" id="btn-adm-download-file" data-file="${sub.manuscriptFile}">Unduh File</button>
+            <div style="margin-top:10px; display:flex; flex-direction:column; gap:6px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span><strong>File Makalah:</strong> ${sub.manuscriptFile}</span>
+                <button type="button" class="btn-action-edit btn-adm-open-preview" data-doc="manuscript" data-back="detailPaper">Pratinjau File</button>
+                <button type="button" class="btn-action-edit btn-adm-download-doc" data-doc="manuscript">Unduh File</button>
+              </div>
+              ${
+                sub.revisionFile
+                  ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span><strong>File Revisi:</strong> ${sub.revisionFile}</span>
+                      <button type="button" class="btn-action-edit btn-adm-open-preview" data-doc="revision" data-back="detailPaper">Pratinjau Revisi</button>
+                      <button type="button" class="btn-action-edit btn-adm-download-doc" data-doc="revision">Unduh Revisi</button>
+                    </div>`
+                  : ''
+              }
+              ${
+                sub.finalFile
+                  ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span><strong>Final Paper:</strong> ${sub.finalFile}</span>
+                      <button type="button" class="btn-action-edit btn-adm-open-preview" data-doc="final" data-back="detailPaper">Pratinjau Final</button>
+                      <button type="button" class="btn-action-edit btn-adm-download-doc" data-doc="final">Unduh Final</button>
+                    </div>`
+                  : ''
+              }
             </div>
           </div>
 
@@ -1473,9 +2030,12 @@ function renderModals(): string {
                 ? assigned
                     .map(
                       (a) =>
-                        `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:6px; display:flex; justify-content:space-between; font-size:13px;">
-                          <span><strong>${a.reviewer}</strong> • Deadline ${a.deadline}</span>
-                          <span class="status-pill ${a.status === 'Selesai' ? 'selesai' : 'dalam-proses'}">${a.status}</span>
+                        `<div style="padding:8px 10px; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px;">
+                          <span style="min-width:0;"><strong>${a.reviewer}</strong> • Deadline ${a.deadline}</span>
+                          <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                            <span class="status-pill ${a.status === 'Selesai' ? 'selesai' : 'dalam-proses'}">${a.status}</span>
+                            <button type="button" class="btn-unassign-reviewer" data-assign-id="${a.id ?? ''}" data-paper-id="${a.paperId}" data-reviewer="${a.reviewer.replace(/"/g, '&quot;')}" title="Hapus penugasan reviewer" aria-label="Hapus penugasan ${a.reviewer.replace(/"/g, '&quot;')}" style="width:24px; height:24px; border-radius:6px; border:1px solid #fecaca; background:#fef2f2; color:#dc2626; font-size:15px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0;">&times;</button>
+                          </div>
                         </div>`
                     )
                     .join('')
@@ -1491,7 +2051,7 @@ function renderModals(): string {
               </div>
               <div class="form-group" style="margin-bottom:0;">
                 <label class="form-label">Deadline Review</label>
-                <input type="text" id="assign-rev-deadline" class="form-control" value="5 Nov" required />
+                <input type="date" id="assign-rev-deadline" class="form-control" value="2026-11-05" required />
               </div>
             </div>
             <div class="adm-modal-footer">
@@ -1523,7 +2083,7 @@ function renderModals(): string {
             </div>
             <div class="form-group">
               <label class="form-label">Deadline Review</label>
-              <input type="text" id="rev-assign-deadline" class="form-control" value="5 Nov" required />
+              <input type="date" id="rev-assign-deadline" class="form-control" value="2026-11-05" required />
             </div>
             <div class="adm-modal-footer">
               <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
@@ -1539,8 +2099,12 @@ function renderModals(): string {
     const sub = state.activePaperDetail
     const revs = monitoringData.filter((m) => m.paperId === sub.id)
     const prog = getReviewProgress(sub.id)
+    const activeDraft = decisionFormDraft && decisionFormDraft.paperId === sub.id ? decisionFormDraft : null
+    const currentDecisionStatus = activeDraft ? activeDraft.status : sub.status
+    const currentDecisionNotes = activeDraft ? activeDraft.notes : sub.decisionNotes || ''
+    const currentDecisionDeadline = activeDraft ? activeDraft.deadline : sub.revisionDeadline || '14 Nov 2026'
     const canIssueLoA = ['Accepted', 'Camera Ready', 'Published'].includes(sub.status)
-    const showDeadline = sub.status === 'Revision Required'
+    const showDeadline = currentDecisionStatus === 'Revision Required'
 
     const warningHtml = !prog.isReady
       ? `<div style="margin-bottom:14px; padding:10px 14px; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; border-radius:8px; font-size:12.5px;">
@@ -1556,10 +2120,22 @@ function renderModals(): string {
       sub.revisionFile || sub.revisionNotes || sub.status === 'Revised'
         ? `<div style="margin-bottom:14px; padding:12px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:12.5px; color:#1e3a8a;">
             <div style="font-weight:700; margin-bottom:4px;">Revisi Terbaru dari Author (${sub.revisionSubmittedAt || 'Baru dikirim'})</div>
-            <div>File Revisi: <strong>${sub.revisionFile || 'Revisi_Terbaru.pdf'}</strong></div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div>File Revisi: <strong>${sub.revisionFile || 'Revisi_Terbaru.pdf'}</strong></div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn-action-edit btn-dec-toggle-preview" data-doc="revision">
+                  ${state.decisionPreviewDoc === 'revision' ? 'Tutup Pratinjau Revisi' : 'Pratinjau File Revisi'}
+                </button>
+                <button type="button" class="btn-action-edit btn-adm-download-doc" data-doc="revision">Unduh Revisi</button>
+              </div>
+            </div>
             ${sub.revisionNotes ? `<div style="margin-top:4px; color:#1e40af;">Catatan Author: "${sub.revisionNotes}"</div>` : ''}
           </div>`
         : ''
+
+    const inlinePreviewHtml = state.decisionPreviewDoc
+      ? renderAdminPdfBox(sub, state.decisionPreviewDoc, 'inline')
+      : ''
 
     const historyHtml =
       sub.decisionHistory && sub.decisionHistory.length > 0
@@ -1581,7 +2157,7 @@ function renderModals(): string {
 
     return `
       <div class="adm-modal-backdrop" id="modal-backdrop">
-        <div class="adm-modal adm-modal-lg" style="max-height:90vh; overflow-y:auto;">
+        <div class="adm-modal ${state.decisionPreviewDoc ? 'adm-modal-xl' : 'adm-modal-lg'}" style="max-height:90vh; overflow-y:auto;">
           <div class="adm-modal-header">
             <h3 class="adm-modal-title">Decision Makalah (${sub.id})</h3>
             <button class="adm-modal-close" id="btn-close-modal">✕</button>
@@ -1589,9 +2165,29 @@ function renderModals(): string {
           <div class="adm-detail-box">
             <strong>${sub.title}</strong>
             <div style="color:#64748b;">${sub.conference} • Author: ${sub.author} • Nilai Rata-rata: <strong>${getPaperAvgScore(sub.id)}</strong></div>
+            <div style="margin-top:8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="btn-action-edit btn-dec-toggle-preview" data-doc="manuscript">
+                ${state.decisionPreviewDoc === 'manuscript' ? 'Tutup Pratinjau Manuskrip' : 'Pratinjau Manuskrip Awal'}
+              </button>
+              ${
+                sub.revisionFile
+                  ? `<button type="button" class="btn-action-edit btn-dec-toggle-preview" data-doc="revision">
+                      ${state.decisionPreviewDoc === 'revision' ? 'Tutup Pratinjau Revisi' : 'Pratinjau Revisi'}
+                    </button>`
+                  : ''
+              }
+              ${
+                sub.finalFile
+                  ? `<button type="button" class="btn-action-edit btn-dec-toggle-preview" data-doc="final">
+                      ${state.decisionPreviewDoc === 'final' ? 'Tutup Pratinjau Final' : 'Pratinjau Final'}
+                    </button>`
+                  : ''
+              }
+            </div>
           </div>
           ${warningHtml}
           ${revisionPanelHtml}
+          ${inlinePreviewHtml}
           <div style="margin-bottom:14px;">
             ${
               revs.length
@@ -1616,15 +2212,15 @@ function renderModals(): string {
             <div class="form-group">
               <label class="form-label">Keputusan Akhir</label>
               <select id="decision-select" class="form-control" required>
-                <option value="Accepted" ${sub.status === 'Accepted' ? 'selected' : ''}>Accepted</option>
-                <option value="Revision Required" ${sub.status === 'Revision Required' ? 'selected' : ''}>Revision Required</option>
-                <option value="Rejected" ${sub.status === 'Rejected' ? 'selected' : ''}>Rejected</option>
-                <option value="Camera Ready" ${sub.status === 'Camera Ready' ? 'selected' : ''}>Camera Ready</option>
+                <option value="Accepted" ${currentDecisionStatus === 'Accepted' ? 'selected' : ''}>Accepted</option>
+                <option value="Revision Required" ${currentDecisionStatus === 'Revision Required' ? 'selected' : ''}>Revision Required</option>
+                <option value="Rejected" ${currentDecisionStatus === 'Rejected' ? 'selected' : ''}>Rejected</option>
+                <option value="Camera Ready" ${currentDecisionStatus === 'Camera Ready' ? 'selected' : ''}>Camera Ready</option>
               </select>
             </div>
             <div class="form-group" id="decision-deadline-wrap" style="${showDeadline ? '' : 'display:none;'}">
               <label class="form-label">Batas Waktu Revisi</label>
-              <input type="text" id="decision-deadline" class="form-control" value="${sub.revisionDeadline || '14 Nov 2026'}" placeholder="Contoh: 14 Nov 2026" />
+              <input type="date" id="decision-deadline" class="form-control" value="${parseIndonesianDateToIso(currentDecisionDeadline, '2026-11-14')}" />
             </div>
             <div class="form-group">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
@@ -1635,7 +2231,7 @@ function renderModals(): string {
                   <button type="button" class="btn-action-edit btn-dec-template" data-tpl="reject">Template Reject</button>
                 </div>
               </div>
-              <textarea id="decision-notes" class="form-control" style="height:84px; padding-top:8px;" placeholder="Tuliskan catatan keputusan untuk author...">${sub.decisionNotes || ''}</textarea>
+              <textarea id="decision-notes" class="form-control" style="height:84px; padding-top:8px;" placeholder="Tuliskan catatan keputusan untuk author...">${currentDecisionNotes}</textarea>
             </div>
             <div class="adm-modal-footer">
               ${canIssueLoA ? `<button type="button" class="btn-outline btn-open-loa" data-id="${sub.id}">Lihat LoA</button>` : ''}
@@ -1719,6 +2315,7 @@ function renderModals(): string {
       { label: 'Review', date: sem?.announcementDate || '1 Nov 2026', status: 'upcoming' },
       { label: 'Konferensi', date: sem?.conferenceStartDate || '12 Nov 2026', status: 'upcoming' },
     ]
+    const semDatePair = parseDateRangeToIsoPair(sem?.dates, '2026-11-12', '2026-11-14')
 
     return `
       <div class="adm-modal-backdrop" id="modal-backdrop">
@@ -1745,14 +2342,18 @@ function renderModals(): string {
                 <input type="text" id="sem-tagline" class="form-control" value="${sem?.tagline || ''}" placeholder="Beyond Ideas, shaping tomorrow." />
               </div>
               <div class="form-group">
-                <label class="form-label">Ringkasan Kartu Homepage</label>
-                <input type="text" id="sem-daterange" class="form-control" value="${sem?.dateRange || ''}" placeholder="Jakarta • 12–14 Nov" />
+                <label class="form-label">Ringkasan Kartu Homepage (Opsional)</label>
+                <input type="text" id="sem-daterange" class="form-control" value="${sem?.dateRange || ''}" placeholder="Otomatis dari lokasi &amp; tanggal" />
               </div>
             </div>
-            <div class="adm-form-grid-3">
+            <div class="adm-form-grid-4">
               <div class="form-group">
-                <label class="form-label">Tanggal Lengkap</label>
-                <input type="text" id="sem-dates" class="form-control" value="${sem?.dates || ''}" placeholder="12–14 November 2026" required />
+                <label class="form-label">Tanggal Mulai</label>
+                <input type="date" id="sem-date-start" class="form-control" value="${semDatePair.start}" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Tanggal Selesai</label>
+                <input type="date" id="sem-date-end" class="form-control" value="${semDatePair.end}" required />
               </div>
               <div class="form-group">
                 <label class="form-label">Lokasi</label>
@@ -1776,7 +2377,7 @@ function renderModals(): string {
                 <div class="adm-sem-pic-preview" id="sem-image-preview-wrap">
                   ${
                     semImageDraftPreview
-                      ? `<img src="${semImageDraftPreview}" alt="Preview Gambar Seminar" />`
+                      ? `<img src="${resolveApiUrl(semImageDraftPreview)}" alt="Preview Gambar Seminar" />`
                       : `<div class="adm-sem-pic-placeholder">Belum ada gambar</div>`
                   }
                 </div>
@@ -1802,19 +2403,19 @@ function renderModals(): string {
             <div class="adm-form-grid-4">
               <div class="form-group">
                 <label class="form-label">Batas Submission</label>
-                <input type="text" id="sem-deadline" class="form-control" value="${sem?.deadline || '20 Okt 2026'}" required />
+                <input type="date" id="sem-deadline" class="form-control" value="${parseIndonesianDateToIso(sem?.deadline, '2026-10-20')}" required />
               </div>
               <div class="form-group">
                 <label class="form-label">Pengumuman</label>
-                <input type="text" id="sem-ann-date" class="form-control" value="${sem?.announcementDate || '1 Nov 2026'}" required />
+                <input type="date" id="sem-ann-date" class="form-control" value="${parseIndonesianDateToIso(sem?.announcementDate, '2026-11-01')}" required />
               </div>
               <div class="form-group">
                 <label class="form-label">Camera Ready</label>
-                <input type="text" id="sem-cam-date" class="form-control" value="${sem?.cameraReadyDate || '6 Nov 2026'}" required />
+                <input type="date" id="sem-cam-date" class="form-control" value="${parseIndonesianDateToIso(sem?.cameraReadyDate, '2026-11-06')}" required />
               </div>
               <div class="form-group">
                 <label class="form-label">Hari Konferensi</label>
-                <input type="text" id="sem-conf-date" class="form-control" value="${sem?.conferenceStartDate || '12 Nov 2026'}" required />
+                <input type="date" id="sem-conf-date" class="form-control" value="${parseIndonesianDateToIso(sem?.conferenceStartDate, '2026-11-12')}" required />
               </div>
             </div>
             <div class="adm-form-grid-2">
@@ -1824,7 +2425,7 @@ function renderModals(): string {
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; background:#f8fafc; padding:8px; border-radius:8px; border:1px solid #e2e8f0;">
                   <div>
                     <label style="font-size:11px; font-weight:600; color:#475569; display:block; margin-bottom:4px;">${t.label}</label>
-                    <input type="text" id="sem-tl-date-${i}" class="form-control" style="height:34px; font-size:12.5px;" value="${t.date}" required />
+                    <input type="date" id="sem-tl-date-${i}" class="form-control" style="height:34px; font-size:12.5px;" value="${parseIndonesianDateToIso(t.date, '2026-10-20')}" required />
                   </div>
                   <div>
                     <label style="font-size:11px; font-weight:600; color:#475569; display:block; margin-bottom:4px;">Status Tahap</label>
@@ -1892,6 +2493,12 @@ function renderModals(): string {
                 .join('')}
             </div>
 
+            <div style="font-size:12px; font-weight:700; color:#0284c7; text-transform:uppercase; letter-spacing:0.04em; margin:16px 0 10px; padding-top:12px; border-top:1px solid #e2e8f0;">5. Rekening, PayPal &amp; Instruksi Pembayaran Panitia</div>
+            <div class="form-group">
+              <label class="form-label">Rekening Bank / PayPal / QRIS Tujuan Pembayaran (tampil saat Author membayar)</label>
+              <textarea id="sem-payment-info" class="form-control" style="height:74px; padding-top:8px;" placeholder="Bank Mandiri • No. Rek 137-00-1234567-8 a.n. Panitia Seminar / Unit P3M&#10;PayPal (International) • payments@pubdesk.org">${sem?.paymentInfo || 'Bank Mandiri • No. Rek 137-00-1234567-8 a.n. Panitia PubDesk / Unit P3M\nPayPal (International) • payments@pubdesk.org'}</textarea>
+            </div>
+
             <div class="adm-modal-footer">
               <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
               <button type="submit" class="btn-dark">Simpan Seminar</button>
@@ -1902,8 +2509,82 @@ function renderModals(): string {
     `
   }
 
+  if (state.modal === 'transactionModal' && state.activeTransaction) {
+    const trx = state.activeTransaction
+    const proofHref =
+      trx.id && trx.proofUrl
+        ? appendAuthTokenToUrl(`/api/transactions/${encodeURIComponent(trx.id)}/proof?inline=1`)
+        : ''
+    const isPdfProof = /\.pdf$/i.test(trx.proofFile || trx.proofUrl || '')
+    const canVerify = trx.status === 'Menunggu Verifikasi' || trx.status === 'Menunggu Pembayaran'
+
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal adm-modal-lg">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">Verifikasi Transaksi (${trx.invoiceNumber})</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+
+          <div class="adm-detail-box" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; font-size:13px;">
+            <div><strong>Peserta:</strong> ${trx.userName}</div>
+            <div><strong>Email:</strong> ${trx.userEmail}</div>
+            <div><strong>Seminar:</strong> ${trx.conferenceShortName}</div>
+            <div><strong>Nominal:</strong> <span style="font-weight:800; color:#0284c7;">${trx.amount}</span></div>
+            <div><strong>Metode:</strong> ${trx.paymentMethod || '-'}</div>
+            <div><strong>Nama Pengirim:</strong> ${trx.senderName || '-'}</div>
+            <div><strong>Tgl Transfer:</strong> ${trx.transferDate || '-'}</div>
+            <div><strong>Status:</strong> <strong>${trx.status}</strong></div>
+            ${trx.notes ? `<div style="grid-column:1 / -1;"><strong>Catatan Peserta:</strong> ${trx.notes}</div>` : ''}
+            ${trx.rejectionReason ? `<div style="grid-column:1 / -1; color:#b91c1c;"><strong>Alasan Penolakan Sebelumnya:</strong> ${trx.rejectionReason}</div>` : ''}
+            ${trx.verifiedBy ? `<div style="grid-column:1 / -1; color:#047857;"><strong>Diverifikasi oleh:</strong> ${trx.verifiedBy} (${trx.verifiedAt})</div>` : ''}
+          </div>
+
+          <div style="margin-top:14px;">
+            <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:8px;">
+              Bukti Pembayaran ${trx.proofFile ? `(${trx.proofFile})` : ''}
+            </div>
+            ${
+              proofHref
+                ? isPdfProof
+                  ? `<iframe src="${proofHref}" style="width:100%; height:320px; border:1px solid #cbd5e1; border-radius:8px;"></iframe>`
+                  : `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; text-align:center;">
+                      <img src="${proofHref}" alt="Bukti Transfer" style="max-width:100%; max-height:340px; object-fit:contain; border-radius:6px;" />
+                    </div>`
+                : `<div style="background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; padding:24px; text-align:center; color:#64748b; font-size:13px;">
+                    Peserta belum mengunggah file bukti transfer.
+                  </div>`
+            }
+          </div>
+
+          ${
+            canVerify
+              ? `<div class="form-group" style="margin-top:14px; margin-bottom:0;">
+                  <label class="form-label">Alasan Penolakan (wajib diisi jika menolak bukti)</label>
+                  <textarea id="trx-reject-reason" class="form-control" style="height:60px; padding-top:8px;" placeholder="Contoh: Nominal transfer belum sesuai atau bukti tidak terbaca."></textarea>
+                </div>`
+              : ''
+          }
+
+          <div class="adm-modal-footer" style="margin-top:16px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="btn-outline" id="btn-cancel-modal">Tutup</button>
+            ${
+              canVerify
+                ? `<div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn-action-delete" id="btn-trx-reject" style="height:38px; padding:0 16px;">Tolak Bukti</button>
+                    <button type="button" class="btn-dark" id="btn-trx-approve" style="background:#059669;">Terima &amp; Lunaskan (Terdaftar)</button>
+                  </div>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    `
+  }
+
   if (state.modal === 'publicationModal' && state.activePaperDetail) {
     const sub = state.activePaperDetail
+    const payInfo = getPresenterPaymentInfo(sub)
     return `
       <div class="adm-modal-backdrop" id="modal-backdrop">
         <div class="adm-modal adm-modal-lg">
@@ -1911,10 +2592,25 @@ function renderModals(): string {
             <h3 class="adm-modal-title">Periksa File Final &amp; Metadata (${sub.id})</h3>
             <button class="adm-modal-close" id="btn-close-modal">✕</button>
           </div>
+          ${
+            !payInfo.paid
+              ? `<div style="background:#fffbeb; border:1px solid #fcd34d; color:#92400e; border-radius:8px; padding:10px 12px; font-size:12.5px; margin-bottom:12px;">
+                  <strong>Perhatian Pembayaran Presenter:</strong> Status saat ini <strong>${payInfo.label}</strong>. Metadata tetap dapat disimpan, namun publikasi hanya diizinkan setelah presenter berstatus <strong>Terdaftar (Lunas)</strong>.
+                </div>`
+              : ''
+          }
           <div class="adm-detail-box">
             <div><strong>Judul:</strong> ${sub.title}</div>
             <div><strong>Author:</strong> ${sub.author} (${sub.affiliation})</div>
-            <div><strong>File Final:</strong> ${sub.finalFile || 'Belum diunggah'}</div>
+            <div style="margin-top:6px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span><strong>File Final:</strong> ${sub.finalFile || 'Belum diunggah'}</span>
+              ${
+                sub.finalFile
+                  ? `<button type="button" class="btn-action-edit btn-adm-open-preview" data-doc="final" data-back="publicationModal">Pratinjau Final Paper</button>
+                     <button type="button" class="btn-action-edit btn-adm-download-doc" data-doc="final">Unduh</button>`
+                  : ''
+              }
+            </div>
           </div>
           <form id="form-save-pub-meta">
             <div class="adm-form-grid-2">
@@ -1951,29 +2647,30 @@ function renderModals(): string {
 
   if (state.modal === 'previewPaper' && state.activePaperDetail) {
     const sub = state.activePaperDetail
+    const docs = getAdminAvailableDocs(sub)
+    const activeDoc = docs.find((d) => d.type === state.previewDocType) || docs[0]
+    const backLabel =
+      state.previewBackModal === 'decisionModal'
+        ? 'Kembali ke Decision'
+        : state.previewBackModal === 'publicationModal'
+          ? 'Kembali ke Publikasi'
+          : 'Kembali ke Detail'
     return `
       <div class="adm-modal-backdrop" id="modal-backdrop">
-        <div class="adm-modal adm-modal-lg">
+        <div class="adm-modal adm-modal-xl">
           <div class="adm-modal-header">
             <h3 class="adm-modal-title">Pratinjau Dokumen Makalah (${sub.id})</h3>
             <button class="adm-modal-close" id="btn-close-modal">✕</button>
           </div>
-          <div class="adm-detail-box">
-            <div style="font-size:11px; color:#64748b; text-transform:uppercase; margin-bottom:4px;">${sub.manuscriptFile} • ${sub.conference}</div>
-            <h4 style="font-size:16px; font-weight:700; color:#0f172a; margin:0 0 6px 0;">${sub.title}</h4>
-            <div style="margin-bottom:10px; color:#475569;"><strong>Author:</strong> ${sub.author} (${sub.affiliation})</div>
-            <div style="margin-bottom:10px;"><strong>Abstrak:</strong><br/>${sub.abstract}</div>
-            <div style="border-top:1px dashed #cbd5e1; padding-top:10px; color:#475569;">
-              <strong>Struktur Dokumen PDF:</strong><br/>
-              1. Pendahuluan &amp; Latar Belakang<br/>
-              2. Tinjauan Pustaka &amp; Metodologi (${sub.category})<br/>
-              3. Hasil Eksperimen &amp; Pembahasan<br/>
-              4. Kesimpulan &amp; Referensi
-            </div>
+          <div class="adm-detail-box" style="margin-bottom:12px;">
+            <div style="font-size:11px; color:#64748b; text-transform:uppercase; margin-bottom:4px;">${activeDoc.label} • ${sub.conference} • ${sub.category}</div>
+            <h4 style="font-size:15px; font-weight:700; color:#0f172a; margin:0 0 4px 0;">${sub.title}</h4>
+            <div style="color:#475569;"><strong>Author:</strong> ${sub.author} (${sub.affiliation})</div>
           </div>
+          ${renderAdminPdfBox(sub, activeDoc.type, 'modal')}
           <div class="adm-modal-footer">
-            <button type="button" class="btn-outline" id="btn-back-detail-paper">Kembali ke Detail</button>
-            <button type="button" class="btn-outline" id="btn-adm-download-file" data-file="${sub.manuscriptFile}">Unduh File</button>
+            <button type="button" class="btn-outline" id="btn-back-detail-paper">${backLabel}</button>
+            <button type="button" class="btn-outline btn-adm-download-doc" data-doc="${activeDoc.type}">Unduh File</button>
             <button type="button" class="btn-dark" id="btn-cancel-modal">Tutup Pratinjau</button>
           </div>
         </div>
@@ -2072,7 +2769,7 @@ function renderModals(): string {
             </div>
             <div class="form-group">
               <label class="form-label">Tanggal Submisi</label>
-              <input type="text" id="edit-sub-date" class="form-control" value="${sub.date}" required />
+              <input type="date" id="edit-sub-date" class="form-control" value="${parseIndonesianDateToIso(sub.date, '2026-10-20')}" required />
             </div>
             <div class="adm-modal-footer">
               <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
@@ -2133,8 +2830,11 @@ function renderModals(): string {
 
   if (state.modal === 'tambahSesi' || (state.modal === 'editSesi' && state.editingSession)) {
     const ses = state.editingSession
-    const eligiblePapers = submissionsData.filter((s) => ['Accepted', 'Camera Ready', 'Published'].includes(s.status))
-    const selectedIds = ses?.paperIds || []
+    const eligiblePapers = submissionsData.filter(isPaperEligibleForSession)
+    const waitingFinalPapers = submissionsData.filter(
+      (s) => s.status === 'Accepted' || (!isPaperEligibleForSession(s) && ['Camera Ready', 'Published'].includes(s.status))
+    )
+    const selectedIds = (ses?.paperIds || []).filter((pid) => eligiblePapers.some((ep) => ep.id === pid))
     return `
       <div class="adm-modal-backdrop" id="modal-backdrop">
         <div class="adm-modal" style="max-width: 560px; max-height: 90vh; overflow-y: auto;">
@@ -2155,8 +2855,8 @@ function renderModals(): string {
             </div>
             <div class="adm-form-grid-2">
               <div class="form-group">
-                <label class="form-label">Waktu Sesi</label>
-                <input type="text" id="add-session-time" class="form-control" value="${ses?.time || ''}" placeholder="Contoh: 14 Nov • 09:00" required />
+                <label class="form-label">Tanggal &amp; Waktu Sesi</label>
+                <input type="datetime-local" id="add-session-time" class="form-control" value="${parseSessionTimeToDatetimeLocal(ses?.time, '2026-11-14T09:00')}" required />
               </div>
               <div class="form-group">
                 <label class="form-label">Lokasi / Ruangan</label>
@@ -2174,8 +2874,8 @@ function renderModals(): string {
               </datalist>
             </div>
             <div class="form-group">
-              <label class="form-label">Makalah Terjadwal (Accepted / Camera Ready / Published)</label>
-              <div style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; max-height:170px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; background:#f8fafc;">
+              <label class="form-label">Makalah Terjadwal (Wajib Sudah Mengirim Final Paper)</label>
+              <div style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; max-height:190px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; background:#f8fafc;">
                 ${
                   eligiblePapers.length > 0
                     ? eligiblePapers
@@ -2191,7 +2891,26 @@ function renderModals(): string {
                 `
                         )
                         .join('')
-                    : `<div style="font-size:12.5px; color:#94a3b8;">Belum ada makalah berstatus Accepted, Camera Ready, atau Published.</div>`
+                    : `<div style="font-size:12.5px; color:#94a3b8;">Belum ada makalah yang sudah mengirimkan Final Paper (Camera Ready / Published).</div>`
+                }
+                ${
+                  waitingFinalPapers.length > 0
+                    ? `<div style="margin-top:4px; padding-top:8px; border-top:1px dashed #cbd5e1; display:flex; flex-direction:column; gap:6px;">
+                        <div style="font-size:11px; font-weight:700; color:#b45309;">Belum Dapat Dijadwalkan (Menunggu Final Paper Author):</div>
+                        ${waitingFinalPapers
+                          .map(
+                            (p) => `
+                          <label style="display:flex; align-items:flex-start; gap:8px; font-size:12px; color:#94a3b8; cursor:not-allowed;" title="Final paper belum dikirim oleh author">
+                            <input type="checkbox" disabled style="margin-top:2px; cursor:not-allowed;" />
+                            <span>
+                              <strong>${p.id}</strong> — ${p.title}
+                              <span>(${p.conference} • ${p.status} — Belum upload Final Paper)</span>
+                            </span>
+                          </label>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
                 }
               </div>
             </div>
@@ -2200,6 +2919,248 @@ function renderModals(): string {
               <button type="submit" class="btn-dark">Simpan Sesi</button>
             </div>
           </form>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'tambahAkun' || (state.modal === 'editAkun' && state.editingUser)) {
+    const isEdit = state.modal === 'editAkun' && state.editingUser
+    const u = isEdit ? state.editingUser! : null
+    const currentRole = u?.role || 'author'
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">${isEdit ? `Kelola Akun #${u!.id}` : 'Tambah Akun Pengguna Baru'}</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+          <form id="form-manage-account">
+            <div class="form-group">
+              <label class="form-label">Nama Lengkap</label>
+              <input type="text" id="akun-name" class="form-control" value="${u?.name || ''}" placeholder="Masukkan nama lengkap" required />
+            </div>
+            <div class="adm-form-grid-2">
+              <div class="form-group">
+                <label class="form-label">Email Login</label>
+                <input type="email" id="akun-email" class="form-control" value="${u?.email || ''}" placeholder="nama@email.com" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Role Akses</label>
+                <select id="akun-role" class="form-control">
+                  <option value="author" ${currentRole === 'author' ? 'selected' : ''}>Author / Peserta</option>
+                  <option value="reviewer" ${currentRole === 'reviewer' ? 'selected' : ''}>Reviewer</option>
+                  <option value="admin" ${currentRole === 'admin' ? 'selected' : ''}>Administrator</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Institusi / Afiliasi</label>
+              <input type="text" id="akun-institution" class="form-control" value="${u?.institution || ''}" placeholder="Contoh: Universitas Indonesia" required />
+            </div>
+            <div id="akun-reviewer-fields" style="${currentRole === 'reviewer' ? '' : 'display:none;'}">
+              <div class="adm-form-grid-2">
+                <div class="form-group">
+                  <label class="form-label">Bidang Kepakaran Reviewer</label>
+                  <input type="text" id="akun-expertise" class="form-control" value="${u?.expertise || 'Umum'}" placeholder="Contoh: AI & Data Science" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Status Reviewer</label>
+                  <select id="akun-status" class="form-control">
+                    <option value="Aktif" ${(u?.status || 'Aktif') === 'Aktif' ? 'selected' : ''}>Aktif</option>
+                    <option value="Nonaktif" ${u?.status === 'Nonaktif' ? 'selected' : ''}>Nonaktif</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">${isEdit ? 'Reset Kata Sandi Baru (Opsional)' : 'Kata Sandi Awal (Min. 8 karakter)'}</label>
+              <input type="password" id="akun-password" class="form-control" minlength="8" ${isEdit ? '' : 'required'} placeholder="${isEdit ? 'Biarkan kosong jika tidak ingin mereset kata sandi' : 'Minimal 8 karakter'}" />
+            </div>
+            <div class="adm-modal-footer">
+              <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
+              <button type="submit" class="btn-dark">${isEdit ? 'Simpan Perubahan Akun' : 'Buat Akun'}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'kirimPengingat') {
+    const pendingTargets = monitoringData.filter((m) => {
+      if (m.status === 'Selesai') return false
+      if (reminderTargetDraft.paperId && m.paperId !== reminderTargetDraft.paperId) return false
+      if (
+        reminderTargetDraft.reviewerName &&
+        reminderTargetDraft.reviewerName !== 'all' &&
+        m.reviewer !== reminderTargetDraft.reviewerName
+      ) {
+        return false
+      }
+      if (
+        reminderTargetDraft.status &&
+        reminderTargetDraft.status !== 'all' &&
+        m.status !== reminderTargetDraft.status
+      ) {
+        return false
+      }
+      return true
+    })
+
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">Kirim Pengingat ke Reviewer</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+          <div class="adm-detail-box" style="margin-bottom:14px;">
+            <div style="font-weight:700; color:#0f172a; margin-bottom:6px;">
+              Target Pengingat (${pendingTargets.length} tugas review belum selesai)
+            </div>
+            ${
+              pendingTargets.length > 0
+                ? `<div style="max-height:140px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:#334155;">
+                    ${pendingTargets
+                      .map(
+                        (t) =>
+                          `<div>• <strong>${t.reviewer}</strong> — Paper <strong>${t.paperId}</strong> (Tenggat: ${t.deadline} • ${t.status})</div>`
+                      )
+                      .join('')}
+                  </div>`
+                : `<div style="color:#b45309; font-size:12.5px;">Tidak ada tugas review aktif yang belum selesai untuk filter yang dipilih.</div>`
+            }
+          </div>
+          <form id="form-send-reminder">
+            <div class="form-group">
+              <label class="form-label">Pesan / Catatan Pengingat untuk Reviewer (Opsional)</label>
+              <textarea id="reminder-note-input" class="form-control" style="height:88px; padding-top:8px;" placeholder="Contoh: Mohon segera menyelesaikan penilaian makalah sebelum batas tenggat waktu."></textarea>
+            </div>
+            <div class="adm-modal-footer">
+              <button type="button" class="btn-outline" id="btn-cancel-modal">Batal</button>
+              <button type="submit" class="btn-dark" ${pendingTargets.length === 0 ? 'disabled style="opacity:0.5; cursor:not-allowed;"' : ''}>
+                Kirim ke Portal &amp; Email Reviewer
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'attendanceModal' && state.activeAttendanceParticipant) {
+    const p = state.activeAttendanceParticipant
+    const proofHref = p.attendanceProofUrl
+      ? appendAuthTokenToUrl(`/api/registrations/${encodeURIComponent(p.id)}/attendance-proof?inline=1`)
+      : ''
+    const isPdfProof = /\.pdf$/i.test(p.attendanceProofFile || p.attendanceProofUrl || '')
+
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal adm-modal-lg">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">Bukti Kehadiran Peserta (${p.id})</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+
+          <div class="adm-detail-box" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; font-size:13px;">
+            <div><strong>Nama Peserta:</strong> ${p.name}</div>
+            <div><strong>Email:</strong> ${p.email}</div>
+            <div><strong>Institusi:</strong> ${p.institution}</div>
+            <div><strong>Seminar:</strong> ${p.seminarName}</div>
+            <div><strong>Kategori:</strong> ${p.category} (${p.participationType || 'Presenter'})</div>
+            <div><strong>Waktu Kirim SS:</strong> ${p.attendanceSubmittedAt || '-'}</div>
+            <div><strong>Status Check-In:</strong> <strong>${p.checkedIn ? `Hadir ✓ (${p.checkedInAt})` : 'Belum Check-In'}</strong></div>
+            ${p.attendanceNotes ? `<div style="grid-column:1 / -1;"><strong>Catatan Peserta:</strong> ${p.attendanceNotes}</div>` : ''}
+          </div>
+
+          <div style="margin-top:14px;">
+            <div style="font-size:12.5px; font-weight:700; color:#334155; margin-bottom:8px;">
+              Screenshot / Bukti Kehadiran ${p.attendanceProofFile ? `(${p.attendanceProofFile})` : ''}
+            </div>
+            ${
+              proofHref
+                ? isPdfProof
+                  ? `<iframe src="${proofHref}" style="width:100%; height:340px; border:1px solid #cbd5e1; border-radius:8px;"></iframe>`
+                  : `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; text-align:center;">
+                      <img src="${proofHref}" alt="Bukti Kehadiran" style="max-width:100%; max-height:360px; object-fit:contain; border-radius:6px;" />
+                    </div>`
+                : `<div style="background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; padding:24px; text-align:center; color:#64748b; font-size:13px;">
+                    Peserta belum mengunggah bukti kehadiran.
+                  </div>`
+            }
+          </div>
+
+          <div class="adm-modal-footer" style="margin-top:16px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="btn-outline" id="btn-cancel-modal">Tutup</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              ${
+                proofHref
+                  ? `<a href="${proofHref}" target="_blank" class="btn-outline" style="display:inline-flex; align-items:center; text-decoration:none; height:38px; padding:0 14px;">Buka di Tab Baru</a>`
+                  : ''
+              }
+              <button type="button" class="btn-dark" id="btn-attendance-toggle-checkin" data-id="${p.id}" style="background:${p.checkedIn ? '#dc2626' : '#059669'};">
+                ${p.checkedIn ? 'Batalkan Check-In' : 'Konfirmasi Hadir (Check-In)'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+  }
+
+  if (state.modal === 'certificateModal' && state.activeCertificateParticipant) {
+    const p = state.activeCertificateParticipant
+    const confObj = seminarsData.find((c) => c.id === p.seminarId || c.shortName === p.seminarName)
+    const isPresenter = (p.participationType || '').toLowerCase() === 'presenter'
+    const acceptedPaper = isPresenter
+      ? submissionsData.find(
+          (s) =>
+            s.authorEmail.toLowerCase() === p.email.toLowerCase() &&
+            s.conference === p.seminarName &&
+            ['Accepted', 'Camera Ready', 'Published'].includes(s.status)
+        )
+      : undefined
+    return `
+      <div class="adm-modal-backdrop" id="modal-backdrop">
+        <div class="adm-modal adm-modal-lg">
+          <div class="adm-modal-header">
+            <h3 class="adm-modal-title">E-Sertifikat Resmi (${p.id})</h3>
+            <button class="adm-modal-close" id="btn-close-modal">✕</button>
+          </div>
+          <div style="border:2px solid #1e293b; border-radius:12px; padding:28px 24px; background:linear-gradient(135deg, #ffffff 0%, #f8fafc 100%); text-align:center; color:#0f172a;">
+            <div style="font-size:11.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#64748b;">Sertifikat Partisipasi Konferensi</div>
+            <div style="font-size:20px; font-weight:800; margin:6px 0 4px;">${confObj?.title || p.seminarName}</div>
+            <div style="font-size:12.5px; color:#475569; margin-bottom:18px;">${confObj?.dates || '2026'} • ${confObj?.location || 'PubDesk Portal'}</div>
+            <div style="font-size:12.5px; color:#64748b;">Dengan bangga diberikan kepada:</div>
+            <div style="font-size:24px; font-weight:800; color:#0f172a; margin:8px 0 4px;">${p.name}</div>
+            <div style="font-size:13px; color:#475569; margin-bottom:16px;">${p.institution}</div>
+            <div style="display:inline-block; background:#0f172a; color:#ffffff; padding:5px 16px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:14px;">
+              Sebagai ${isPresenter ? 'PRESENTER / PEMAKALAH' : 'PESERTA'} (${p.category})
+            </div>
+            ${
+              acceptedPaper
+                ? `<div style="max-width:520px; margin:0 auto 14px; font-size:12.5px; color:#334155; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px;">
+                    Judul Makalah: <strong>"${acceptedPaper.title}"</strong> (${acceptedPaper.id})
+                  </div>`
+                : ''
+            }
+            <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:12px; margin-top:20px; padding-top:14px; border-top:1px dashed #cbd5e1; font-size:12px; color:#475569; text-align:left;">
+              <div>
+                <div><strong>No. Sertifikat:</strong> CERT/${p.seminarName.replace(/\s+/g, '')}/${p.id}</div>
+                <div><strong>Waktu Check-In:</strong> ${p.checkedInAt || 'Terverifikasi'}</div>
+              </div>
+              <div style="text-align:right;">
+                <div>Ketua Panitia ${p.seminarName}</div>
+                <div style="font-weight:700; color:#0f172a; margin-top:10px;">Sekretariat Resmi PubDesk</div>
+              </div>
+            </div>
+          </div>
+          <div class="adm-modal-footer">
+            <button type="button" class="btn-outline" id="btn-cancel-modal">Tutup</button>
+            <button type="button" class="btn-dark" id="btn-print-loa">Cetak / Simpan PDF</button>
+          </div>
         </div>
       </div>
     `
@@ -2246,8 +3207,7 @@ function renderApp(): void {
 
   if (!state.isLoggedIn) {
     adminMobileMenuOpen = false
-    root.innerHTML = renderLoginView()
-    attachLoginEvents()
+    window.location.replace('/?page=login')
     return
   }
 
@@ -2276,13 +3236,14 @@ function renderApp(): void {
   `
 
   attachDashboardEvents()
+  hydratePdfPreviewContainers(root)
 }
 
 // ─────────────────────────────────────────
 // EVENT LISTENERS
 // ─────────────────────────────────────────
 async function hydrateAdminFromApi() {
-  const data = await apiSafeGet<{
+  let data: {
     conferences: Array<{
       id: string
       shortName: string
@@ -2302,14 +3263,27 @@ async function hydrateAdminFromApi() {
       timeline: SeminarTimelineStep[]
       cfpRequirements: string[]
       registrationTerms: string[]
+      paymentInfo?: string
     }>
     registrations: ParticipantRegItem[]
+    transactions?: TransactionItem[]
     submissions: SubmissionItem[]
     reviewers: ReviewerItem[]
     monitoring: MonitoringItem[]
     sessions: SessionItem[]
     activities: ActivityItem[]
-  }>('/api/admin/bootstrap')
+    users?: ManagedUserItem[]
+  } | null = null
+  try {
+    data = await apiRequest('/api/admin/bootstrap')
+  } catch (err) {
+    const status = (err as { status?: number })?.status
+    if (status === 401 || status === 403) {
+      clearSavedAuthSession('admin')
+      window.location.replace('/?page=login')
+    }
+    return
+  }
   if (!data) return
 
   if (Array.isArray(data.conferences)) {
@@ -2334,11 +3308,15 @@ async function hydrateAdminFromApi() {
       fees: c.fees || [],
       timeline: c.timeline || [],
       registrationOpen: Boolean(c.registrationOpen),
+      paymentInfo: c.paymentInfo || '',
     }))
     seminarsData.splice(0, seminarsData.length, ...mappedConfs)
   }
   if (Array.isArray(data.registrations)) {
     participantsData.splice(0, participantsData.length, ...data.registrations)
+  }
+  if (Array.isArray(data.transactions)) {
+    transactionsData.splice(0, transactionsData.length, ...data.transactions)
   }
   if (Array.isArray(data.submissions)) {
     submissionsData.splice(0, submissionsData.length, ...data.submissions)
@@ -2355,53 +3333,31 @@ async function hydrateAdminFromApi() {
   if (Array.isArray(data.activities)) {
     activitiesData.splice(0, activitiesData.length, ...data.activities)
   }
+  if (Array.isArray(data.users)) {
+    usersData.splice(0, usersData.length, ...data.users)
+  }
   renderApp()
-}
-
-function attachLoginEvents(): void {
-  document.querySelector('.login-back-link')?.addEventListener('click', () => {
-    try {
-      sessionStorage.removeItem('pubdesk_main_view_state_v1')
-    } catch {
-      // ignore
-    }
-  })
-
-  document.getElementById('admin-login-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const email = (document.getElementById('adm-email') as HTMLInputElement)?.value.trim()
-    const password = (document.getElementById('adm-password') as HTMLInputElement)?.value
-
-    try {
-      const resp = await apiRequest<{ user: { name: string; email: string } }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password, role: 'admin' }),
-      })
-      adminProfile.name = resp.user.name
-      adminProfile.email = resp.user.email
-      loginErrorMsg = ''
-      state.isLoggedIn = true
-      await hydrateAdminFromApi()
-      renderApp()
-      showAdminToast(`Selamat datang, ${adminProfile.name}!`)
-    } catch (err) {
-      loginErrorMsg = err instanceof Error ? err.message : 'Email atau kata sandi salah. Silakan coba lagi.'
-      renderApp()
-      ;(document.getElementById('adm-email') as HTMLInputElement)?.focus()
-    }
-  })
 }
 
 function closeModals() {
   state.modal = null
   state.activePaperDetail = null
+  state.activeCertificateParticipant = null
+  state.activeAttendanceParticipant = null
+  state.activeTransaction = null
   state.editingSubmission = null
   state.editingReviewer = null
+  state.editingUser = null
   state.editingSeminar = null
   state.editingSession = null
+  state.decisionPreviewDoc = null
+  state.previewDocType = 'manuscript'
+  state.previewBackModal = 'detailPaper'
+  decisionFormDraft = null
   semImageDraftFile = null
   semImageDraftPreview = ''
   semImageDraftError = ''
+  reminderTargetDraft = { reviewerName: 'all', status: 'all', paperId: '' }
   renderApp()
 }
 
@@ -2415,13 +3371,14 @@ function assignReviewerToPaper(paperId: string, reviewerId: string, deadline: st
     return
   }
 
-  monitoringData.unshift({
+  const item: MonitoringItem = {
     paperId: sub.id,
     reviewer: rev.name,
     assignedDate: 'Hari ini',
     deadline: deadline || '5 Nov',
     status: 'Dalam proses',
-  })
+  }
+  monitoringData.unshift(item)
   rev.paperCount += 1
   if (sub.status === 'Submitted' || sub.status === 'Revised') {
     sub.status = 'Under Review'
@@ -2432,10 +3389,14 @@ function assignReviewerToPaper(paperId: string, reviewerId: string, deadline: st
     time: 'Baru saja',
     isGreen: true,
   })
-  apiRequest('/api/assignments', {
+  apiRequest<{ ok: boolean; assignment?: MonitoringItem }>('/api/assignments', {
     method: 'POST',
     body: JSON.stringify({ paperId: sub.id, reviewerId: rev.id, deadline: deadline || '5 Nov' }),
-  }).catch(() => {})
+  })
+    .then((res) => {
+      if (res?.assignment?.id) item.id = res.assignment.id
+    })
+    .catch(() => {})
   showAdminToast(`Penugasan ${rev.name} untuk ${sub.id} disimpan (Status: Under Review).`)
 }
 
@@ -2461,6 +3422,7 @@ function attachDashboardEvents(): void {
         adminMobileMenuOpen = false
         state.currentTab = tab
         renderApp()
+        if (tab === 'settings' || tab === 'reviewers') void hydrateAdminFromApi()
       }
     })
   })
@@ -2468,14 +3430,14 @@ function attachDashboardEvents(): void {
   document.getElementById('btn-sidebar-logout')?.addEventListener('click', () => {
     adminMobileMenuOpen = false
     state.isLoggedIn = false
-    renderApp()
-    showAdminToast('Anda telah logout dari Admin PubDesk.')
+    clearSavedAuthSession('admin')
+    window.location.href = '/'
   })
 
   // SEMINARS
   document.querySelectorAll<HTMLButtonElement>('[data-sem-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const t = btn.getAttribute('data-sem-tab') as 'daftar' | 'peserta'
+      const t = btn.getAttribute('data-sem-tab') as 'daftar' | 'peserta' | 'transaksi'
       if (t) {
         state.seminarsSubTab = t
         renderApp()
@@ -2598,19 +3560,25 @@ function attachDashboardEvents(): void {
     const shortName = (document.getElementById('sem-short') as HTMLInputElement)?.value.trim()
     const title = (document.getElementById('sem-title') as HTMLInputElement)?.value.trim()
     const tagline = (document.getElementById('sem-tagline') as HTMLInputElement)?.value.trim() || 'Advancing research and innovation.'
-    const dates = (document.getElementById('sem-dates') as HTMLInputElement)?.value.trim()
+    const startIso = (document.getElementById('sem-date-start') as HTMLInputElement)?.value.trim()
+    const endIso = (document.getElementById('sem-date-end') as HTMLInputElement)?.value.trim() || startIso
     const location = (document.getElementById('sem-location') as HTMLInputElement)?.value.trim()
-    const dateRange = (document.getElementById('sem-daterange') as HTMLInputElement)?.value.trim() || `${location.split(' ')[0]} • ${dates}`
-    const deadline = (document.getElementById('sem-deadline') as HTMLInputElement)?.value.trim()
-    const announcementDate = (document.getElementById('sem-ann-date') as HTMLInputElement)?.value.trim()
-    const cameraReadyDate = (document.getElementById('sem-cam-date') as HTMLInputElement)?.value.trim()
-    const conferenceStartDate = (document.getElementById('sem-conf-date') as HTMLInputElement)?.value.trim()
+    const formattedRange = formatDateRangeFromIsoPair(startIso, endIso)
+    const dates = formattedRange.dates
+    const dateRange =
+      (document.getElementById('sem-daterange') as HTMLInputElement)?.value.trim() ||
+      `${location.split(' ')[0]} • ${formattedRange.shortRange}`
+    const deadline = formatIsoToIndonesianDate((document.getElementById('sem-deadline') as HTMLInputElement)?.value.trim(), '20 Okt 2026')
+    const announcementDate = formatIsoToIndonesianDate((document.getElementById('sem-ann-date') as HTMLInputElement)?.value.trim(), '1 Nov 2026')
+    const cameraReadyDate = formatIsoToIndonesianDate((document.getElementById('sem-cam-date') as HTMLInputElement)?.value.trim(), '6 Nov 2026')
+    const conferenceStartDate = formatIsoToIndonesianDate((document.getElementById('sem-conf-date') as HTMLInputElement)?.value.trim(), '12 Nov 2026')
     const regOpen = (document.getElementById('sem-open') as HTMLSelectElement)?.value === 'true'
     const desc = (document.getElementById('sem-desc') as HTMLTextAreaElement)?.value.trim()
     const topics = (document.getElementById('sem-topics') as HTMLInputElement)?.value.split(',').map((t) => t.trim()).filter(Boolean)
     const cfpSummary = (document.getElementById('sem-cfp') as HTMLTextAreaElement)?.value.trim()
     const cfpRequirements = (document.getElementById('sem-cfp-reqs') as HTMLTextAreaElement)?.value.split('\n').map((t) => t.trim()).filter(Boolean)
     const terms = (document.getElementById('sem-terms') as HTMLTextAreaElement)?.value.split('\n').map((t) => t.trim()).filter(Boolean)
+    const paymentInfo = (document.getElementById('sem-payment-info') as HTMLTextAreaElement)?.value.trim() || ''
 
     const feeCards = Array.from(document.querySelectorAll<HTMLElement>('.adm-fee-card'))
     const fees: SeminarFeeItem[] = feeCards.map((card, idx) => ({
@@ -2626,7 +3594,7 @@ function attachDashboardEvents(): void {
     const tlLabels = ['Call for Paper', 'Batas Submit', 'Review', 'Konferensi']
     const timeline: SeminarTimelineStep[] = tlLabels.map((lbl, idx) => ({
       label: lbl,
-      date: (document.getElementById(`sem-tl-date-${idx}`) as HTMLInputElement)?.value.trim() || '-',
+      date: formatIsoToIndonesianDate((document.getElementById(`sem-tl-date-${idx}`) as HTMLInputElement)?.value.trim(), '-'),
       status: ((document.getElementById(`sem-tl-status-${idx}`) as HTMLSelectElement)?.value || 'upcoming') as SeminarTimelineStep['status'],
     }))
 
@@ -2664,6 +3632,7 @@ function attachDashboardEvents(): void {
         target.registrationTerms = terms
         target.fees = fees
         target.timeline = timeline
+        target.paymentInfo = paymentInfo
         try {
           await apiRequest(`/api/conferences/${encodeURIComponent(target.id)}`, {
             method: 'PUT',
@@ -2690,6 +3659,7 @@ function attachDashboardEvents(): void {
               registrationTerms: terms,
               fees,
               timeline,
+              paymentInfo,
             }),
           })
         } catch (err) {
@@ -2720,6 +3690,7 @@ function attachDashboardEvents(): void {
         fees,
         timeline,
         registrationOpen: regOpen,
+        paymentInfo,
       }
       seminarsData.push(newSem)
       try {
@@ -2750,6 +3721,16 @@ function attachDashboardEvents(): void {
     renderApp()
   })
 
+  document.getElementById('select-peserta-category')?.addEventListener('change', (e) => {
+    state.pesertaCategoryFilter = (e.target as HTMLSelectElement).value
+    renderApp()
+  })
+
+  document.getElementById('select-peserta-status')?.addEventListener('change', (e) => {
+    state.pesertaStatusFilter = (e.target as HTMLSelectElement).value
+    renderApp()
+  })
+
   document.querySelectorAll<HTMLSelectElement>('.sel-peserta-status').forEach((sel) => {
     sel.addEventListener('change', () => {
       const id = sel.getAttribute('data-id')
@@ -2765,16 +3746,154 @@ function attachDashboardEvents(): void {
     })
   })
 
-  document.querySelectorAll<HTMLButtonElement>('.btn-peserta-delete').forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>('.btn-peserta-checkin').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-id')
+      if (!id) return
+      const p = participantsData.find((x) => x.id === id)
+      if (!p) return
+      try {
+        const resp = await apiRequest<{ registration: ParticipantRegItem }>(
+          `/api/registrations/${encodeURIComponent(id)}/checkin`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ checkedIn: !p.checkedIn }),
+          }
+        )
+        Object.assign(p, resp.registration)
+        renderApp()
+        showAdminToast(
+          p.checkedIn
+            ? `${p.name} ditandai Hadir (E-Sertifikat kini tersedia).`
+            : `Check-in ${p.name} dibatalkan.`
+        )
+      } catch (err) {
+        showAdminToast(err instanceof Error ? err.message : 'Gagal memperbarui status kehadiran.')
+      }
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-peserta-attendance').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const p = participantsData.find((x) => x.id === id)
+      if (p) {
+        state.activeAttendanceParticipant = p
+        state.modal = 'attendanceModal'
+        renderApp()
+      }
+    })
+  })
+
+  document.getElementById('btn-attendance-toggle-checkin')?.addEventListener('click', async () => {
+    const p = state.activeAttendanceParticipant
+    if (!p) return
+    try {
+      const resp = await apiRequest<{ registration: ParticipantRegItem }>(
+        `/api/registrations/${encodeURIComponent(p.id)}/checkin`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ checkedIn: !p.checkedIn }),
+        }
+      )
+      Object.assign(p, resp.registration)
+      closeModals()
+      showAdminToast(
+        p.checkedIn
+          ? `${p.name} dikonfirmasi Hadir (E-Sertifikat kini aktif untuk peserta).`
+          : `Check-in ${p.name} dibatalkan.`
+      )
+    } catch (err) {
+      showAdminToast(err instanceof Error ? err.message : 'Gagal memperbarui status kehadiran.')
+    }
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-peserta-cert').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const p = participantsData.find((x) => x.id === id)
+      if (p) {
+        state.activeCertificateParticipant = p
+        state.modal = 'certificateModal'
+        renderApp()
+      }
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-peserta-delete').forEach((btn) => {
+    btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-id')
       const idx = participantsData.findIndex((x) => x.id === id)
       if (idx !== -1 && confirm(`Hapus data peserta "${participantsData[idx].name}"?`)) {
-        participantsData.splice(idx, 1)
-        renderApp()
-        showAdminToast('Data peserta berhasil dihapus.')
+        try {
+          await apiRequest(`/api/registrations/${encodeURIComponent(id!)}`, { method: 'DELETE' })
+          await hydrateAdminFromApi()
+          showAdminToast('Data peserta dan transaksinya berhasil dihapus.')
+        } catch (err) {
+          showAdminToast(err instanceof Error ? err.message : 'Gagal menghapus data peserta.')
+        }
       }
     })
+  })
+
+  // TRANSACTIONS (OPTION A)
+  document.getElementById('select-trx-seminar')?.addEventListener('change', (e) => {
+    state.trxSeminarFilter = (e.target as HTMLSelectElement).value
+    renderApp()
+  })
+
+  document.getElementById('select-trx-status')?.addEventListener('change', (e) => {
+    state.trxStatusFilter = (e.target as HTMLSelectElement).value
+    renderApp()
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-trx-inspect').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-id')
+      const trx = transactionsData.find((x) => x.id === id)
+      if (trx) {
+        state.activeTransaction = trx
+        state.modal = 'transactionModal'
+        renderApp()
+      }
+    })
+  })
+
+  document.getElementById('btn-trx-approve')?.addEventListener('click', async () => {
+    if (!state.activeTransaction) return
+    const trxId = state.activeTransaction.id
+    try {
+      await apiRequest(`/api/transactions/${encodeURIComponent(trxId)}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'approve' }),
+      })
+      closeModals()
+      await hydrateAdminFromApi()
+      showAdminToast('Pembayaran diverifikasi Lunas! Status peserta menjadi Terdaftar.')
+    } catch (err) {
+      showAdminToast(err instanceof Error ? err.message : 'Gagal memverifikasi pembayaran.')
+    }
+  })
+
+  document.getElementById('btn-trx-reject')?.addEventListener('click', async () => {
+    if (!state.activeTransaction) return
+    const reason = (document.getElementById('trx-reject-reason') as HTMLTextAreaElement)?.value.trim() || ''
+    if (!reason) {
+      showAdminToast('Harap isi alasan penolakan bukti pembayaran terlebih dahulu.')
+      return
+    }
+    const trxId = state.activeTransaction.id
+    try {
+      await apiRequest(`/api/transactions/${encodeURIComponent(trxId)}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'reject', reason }),
+      })
+      closeModals()
+      await hydrateAdminFromApi()
+      showAdminToast('Bukti pembayaran ditolak dan notifikasi dikirim ke Author.')
+    } catch (err) {
+      showAdminToast(err instanceof Error ? err.message : 'Gagal menolak bukti pembayaran.')
+    }
   })
 
   // SUBMISSIONS
@@ -2811,30 +3930,98 @@ function attachDashboardEvents(): void {
     })
   })
 
-  document.getElementById('btn-adm-preview-file')?.addEventListener('click', () => {
-    state.modal = 'previewPaper'
-    renderApp()
+  const saveDecisionDraftFromDom = () => {
+    const sub = state.activePaperDetail
+    if (!sub) return
+    const sel = document.getElementById('decision-select') as HTMLSelectElement | null
+    const notesEl = document.getElementById('decision-notes') as HTMLTextAreaElement | null
+    const deadlineEl = document.getElementById('decision-deadline') as HTMLInputElement | null
+    if (!sel && !notesEl) return
+    decisionFormDraft = {
+      paperId: sub.id,
+      status: (sel?.value as PaperStatus) || sub.status,
+      notes: notesEl ? notesEl.value : sub.decisionNotes || '',
+      deadline: deadlineEl ? formatIsoToIndonesianDate(deadlineEl.value, '14 Nov 2026') : sub.revisionDeadline || '14 Nov 2026',
+    }
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-adm-open-preview').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveDecisionDraftFromDom()
+      const docType = (btn.getAttribute('data-doc') as AdminDocType) || 'manuscript'
+      const back = (btn.getAttribute('data-back') as 'detailPaper' | 'decisionModal' | 'publicationModal') || 'detailPaper'
+      state.previewDocType = docType
+      state.previewBackModal = back
+      state.modal = 'previewPaper'
+      renderApp()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-preview-switch-doc').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const docType = (btn.getAttribute('data-doc') as AdminDocType) || 'manuscript'
+      state.previewDocType = docType
+      renderApp()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-adm-open-newtab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sub = state.activePaperDetail
+      if (!sub) return
+      const docType = (btn.getAttribute('data-doc') as AdminDocType) || 'manuscript'
+      window.open(appendAuthTokenToUrl(getAdminDocDownloadUrl(sub.id, docType, true)), '_blank')
+    })
   })
 
   document.getElementById('btn-back-detail-paper')?.addEventListener('click', () => {
-    state.modal = 'detailPaper'
+    state.modal = state.previewBackModal || 'detailPaper'
     renderApp()
   })
 
-  document.getElementById('btn-adm-download-file')?.addEventListener('click', () => {
-    const sub = state.activePaperDetail
-    if (!sub) return
-    window.open(`/api/submissions/${encodeURIComponent(sub.id)}/download`, '_blank')
-    showAdminToast(`Mengunduh file ${sub.manuscriptFile}...`)
+  document.querySelectorAll<HTMLButtonElement>('.btn-adm-download-doc').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sub = state.activePaperDetail
+      if (!sub) return
+      const docType = (btn.getAttribute('data-doc') as AdminDocType) || 'manuscript'
+      const doc = getAdminAvailableDocs(sub).find((d) => d.type === docType)
+      window.open(getAdminDocDownloadUrl(sub.id, docType, false), '_blank')
+      showAdminToast(`Mengunduh file ${doc?.filename || sub.manuscriptFile}...`)
+    })
   })
 
   document.getElementById('form-assign-reviewer-paper')?.addEventListener('submit', (e) => {
     e.preventDefault()
     if (!state.activePaperDetail) return
     const revId = (document.getElementById('assign-rev-select') as HTMLSelectElement)?.value
-    const deadline = (document.getElementById('assign-rev-deadline') as HTMLInputElement)?.value.trim()
+    const deadlineRaw = (document.getElementById('assign-rev-deadline') as HTMLInputElement)?.value.trim()
+    const deadline = formatIsoToIndonesianDate(deadlineRaw, '5 Nov 2026')
     assignReviewerToPaper(state.activePaperDetail.id, revId, deadline)
     renderApp()
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-unassign-reviewer').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const assignId = btn.getAttribute('data-assign-id') || '0'
+      const paperId = btn.getAttribute('data-paper-id') || ''
+      const reviewerName = btn.getAttribute('data-reviewer') || ''
+      if (!paperId || !reviewerName) return
+      if (!confirm(`Hapus penugasan reviewer "${reviewerName}" dari makalah ${paperId}?`)) return
+      try {
+        await apiRequest(
+          `/api/assignments/${encodeURIComponent(assignId || '0')}?paperId=${encodeURIComponent(paperId)}&reviewerName=${encodeURIComponent(reviewerName)}`,
+          { method: 'DELETE' }
+        )
+        await hydrateAdminFromApi()
+        if (state.activePaperDetail?.id === paperId) {
+          state.activePaperDetail = submissionsData.find((s) => s.id === paperId) || state.activePaperDetail
+        }
+        renderApp()
+        showAdminToast(`Penugasan ${reviewerName} pada ${paperId} berhasil dihapus.`)
+      } catch (err) {
+        showAdminToast(err instanceof Error ? err.message : 'Gagal menghapus penugasan reviewer.')
+      }
+    })
   })
 
   document.querySelectorAll<HTMLButtonElement>('.btn-sub-edit').forEach((btn) => {
@@ -2871,7 +4058,7 @@ function attachDashboardEvents(): void {
       item.title = (document.getElementById('edit-sub-title') as HTMLInputElement)?.value.trim()
       item.author = (document.getElementById('edit-sub-author') as HTMLInputElement)?.value.trim()
       item.status = (document.getElementById('edit-sub-status') as HTMLSelectElement)?.value as PaperStatus
-      item.date = (document.getElementById('edit-sub-date') as HTMLInputElement)?.value.trim()
+      item.date = formatIsoToIndonesianDate((document.getElementById('edit-sub-date') as HTMLInputElement)?.value.trim(), item.date)
       apiRequest(`/api/submissions/${encodeURIComponent(item.id)}`, {
         method: 'PUT',
         body: JSON.stringify({
@@ -2918,7 +4105,8 @@ function attachDashboardEvents(): void {
     e.preventDefault()
     if (!state.editingReviewer) return
     const paperId = (document.getElementById('rev-assign-paper') as HTMLSelectElement)?.value
-    const deadline = (document.getElementById('rev-assign-deadline') as HTMLInputElement)?.value.trim()
+    const deadlineRaw = (document.getElementById('rev-assign-deadline') as HTMLInputElement)?.value.trim()
+    const deadline = formatIsoToIndonesianDate(deadlineRaw, '5 Nov 2026')
     assignReviewerToPaper(paperId, state.editingReviewer.id, deadline)
     closeModals()
   })
@@ -3022,7 +4210,67 @@ function attachDashboardEvents(): void {
     renderApp()
   })
   document.getElementById('btn-send-reminder')?.addEventListener('click', () => {
-    showAdminToast('Pengingat email telah berhasil dikirimkan ke seluruh reviewer terkait!')
+    reminderTargetDraft = {
+      reviewerName: state.monitoringReviewerFilter,
+      status: state.monitoringStatusFilter,
+      paperId: '',
+    }
+    state.modal = 'kirimPengingat'
+    renderApp()
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-row-remind').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const paperId = btn.getAttribute('data-paper-id') || ''
+      const reviewerName = btn.getAttribute('data-reviewer') || 'all'
+      reminderTargetDraft = {
+        reviewerName,
+        status: 'all',
+        paperId,
+      }
+      state.modal = 'kirimPengingat'
+      renderApp()
+    })
+  })
+
+  document.getElementById('form-send-reminder')?.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const note = (document.getElementById('reminder-note-input') as HTMLTextAreaElement)?.value.trim() || ''
+    try {
+      const resp = await apiRequest<{
+        sentCount: number
+        recipients: string[]
+        emailStatus?: {
+          configured: boolean
+          sentCount: number
+          emailedRecipients: string[]
+          emailErrors: Array<{ reviewer: string; email: string; error: string }>
+          skippedNoEmail: string[]
+        }
+      }>('/api/monitoring/remind', {
+        method: 'POST',
+        body: JSON.stringify({
+          reviewerName: reminderTargetDraft.reviewerName,
+          status: reminderTargetDraft.status,
+          paperId: reminderTargetDraft.paperId,
+          note,
+        }),
+      })
+      closeModals()
+      const es = resp.emailStatus
+      if (es && es.sentCount > 0) {
+        showAdminToast(
+          `Pengingat terkirim ke dashboard & email ${es.emailedRecipients.join(', ')} (${resp.sentCount} tugas review).`
+        )
+      } else {
+        showAdminToast(
+          `Pengingat terkirim ke notifikasi & dashboard ${resp.recipients.join(', ')} (${resp.sentCount} tugas review).`
+        )
+      }
+      void hydrateAdminFromApi()
+    } catch (err) {
+      showAdminToast(err instanceof Error ? err.message : 'Gagal mengirim pengingat ke reviewer.')
+    }
   })
 
   // DECISIONS
@@ -3052,11 +4300,37 @@ function attachDashboardEvents(): void {
       const id = btn.getAttribute('data-id')
       const item = submissionsData.find((s) => s.id === id)
       if (item) {
+        decisionFormDraft = null
         state.activePaperDetail = item
+        state.decisionPreviewDoc = item.revisionFile ? 'revision' : 'manuscript'
         state.modal = 'decisionModal'
         renderApp()
       }
     })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-dec-toggle-preview').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveDecisionDraftFromDom()
+      const docType = (btn.getAttribute('data-doc') as AdminDocType) || 'manuscript'
+      state.decisionPreviewDoc = state.decisionPreviewDoc === docType ? null : docType
+      renderApp()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-dec-switch-doc').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      saveDecisionDraftFromDom()
+      const docType = (btn.getAttribute('data-doc') as AdminDocType) || 'manuscript'
+      state.decisionPreviewDoc = docType
+      renderApp()
+    })
+  })
+
+  document.getElementById('btn-dec-hide-preview')?.addEventListener('click', () => {
+    saveDecisionDraftFromDom()
+    state.decisionPreviewDoc = null
+    renderApp()
   })
 
   document.querySelectorAll<HTMLButtonElement>('.btn-open-loa').forEach((btn) => {
@@ -3111,7 +4385,8 @@ function attachDashboardEvents(): void {
     if (!state.activePaperDetail) return
     const status = (document.getElementById('decision-select') as HTMLSelectElement)?.value as PaperStatus
     const notes = (document.getElementById('decision-notes') as HTMLTextAreaElement)?.value.trim()
-    const deadlineVal = (document.getElementById('decision-deadline') as HTMLInputElement)?.value.trim()
+    const deadlineRaw = (document.getElementById('decision-deadline') as HTMLInputElement)?.value.trim()
+    const deadlineVal = formatIsoToIndonesianDate(deadlineRaw, '')
     const item = submissionsData.find((s) => s.id === state.activePaperDetail!.id)
     if (item) {
       item.status = status
@@ -3190,54 +4465,68 @@ function attachDashboardEvents(): void {
     })
   })
 
-  document.getElementById('form-tambah-sesi')?.addEventListener('submit', (e) => {
+  document.getElementById('form-tambah-sesi')?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const confId = (document.getElementById('add-session-conf') as HTMLSelectElement)?.value || 'icti2026'
     const confObj = seminarsData.find((c) => c.id === confId) || seminarsData[0]
     const name = (document.getElementById('add-session-name') as HTMLInputElement)?.value.trim()
-    const time = (document.getElementById('add-session-time') as HTMLInputElement)?.value.trim()
+    const timeRaw = (document.getElementById('add-session-time') as HTMLInputElement)?.value.trim()
+    const time = formatDatetimeLocalToSessionTime(timeRaw)
     const location = (document.getElementById('add-session-location') as HTMLInputElement)?.value.trim()
     const chair = (document.getElementById('add-session-chair') as HTMLInputElement)?.value.trim()
     const checkedPaperIds = Array.from(document.querySelectorAll<HTMLInputElement>('.chk-session-paper:checked')).map((el) => el.value)
 
+    const ineligibleId = checkedPaperIds.find((pid) => {
+      const sub = submissionsData.find((s) => s.id === pid)
+      return !sub || !isPaperEligibleForSession(sub)
+    })
+    if (ineligibleId) {
+      showAdminToast(`Makalah ${ineligibleId} belum mengirimkan Final Paper dan tidak dapat dijadwalkan.`)
+      return
+    }
+
     if (state.editingSession) {
       const target = sessionsData.find((s) => s.id === state.editingSession!.id)
       if (target) {
-        target.conferenceId = confObj.id
-        target.conference = confObj.shortName
-        target.name = name
-        target.time = time
-        target.location = location
-        target.chair = chair
-        target.paperIds = checkedPaperIds
-        target.paperCount = checkedPaperIds.length
-        apiRequest(`/api/sessions/${encodeURIComponent(target.id)}`, {
-          method: 'PUT',
-          body: JSON.stringify(target),
-        }).catch(() => {})
+        try {
+          const res = await apiRequest<{ session: SessionItem }>(`/api/sessions/${encodeURIComponent(target.id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              conferenceId: confObj.id,
+              conference: confObj.shortName,
+              name,
+              time,
+              location,
+              chair,
+              paperIds: checkedPaperIds,
+            }),
+          })
+          if (res?.session) Object.assign(target, res.session)
+        } catch (err) {
+          showAdminToast(err instanceof Error ? err.message : 'Gagal memperbarui sesi.')
+          return
+        }
       }
       showAdminToast(`Sesi "${name}" berhasil diperbarui!`)
     } else if (name) {
-      const newSes: SessionItem = {
-        id: 'S-0' + (sessionsData.length + 1),
-        conferenceId: confObj.id,
-        conference: confObj.shortName,
-        name,
-        time: time || '14 Nov • 09:00',
-        location: location || 'Ruang A',
-        chair: chair || 'Belum ditentukan',
-        paperIds: checkedPaperIds,
-        paperCount: checkedPaperIds.length,
-      }
-      sessionsData.push(newSes)
-      apiRequest<{ session: SessionItem }>('/api/sessions', {
-        method: 'POST',
-        body: JSON.stringify(newSes),
-      })
-        .then((res) => {
-          if (res?.session) Object.assign(newSes, res.session)
+      try {
+        const res = await apiRequest<{ session: SessionItem }>('/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            conferenceId: confObj.id,
+            conference: confObj.shortName,
+            name,
+            time: time || '14 Nov • 09:00',
+            location: location || 'Ruang A',
+            chair: chair || 'Belum ditentukan',
+            paperIds: checkedPaperIds,
+          }),
         })
-        .catch(() => {})
+        if (res?.session) sessionsData.push(res.session)
+      } catch (err) {
+        showAdminToast(err instanceof Error ? err.message : 'Gagal menambahkan sesi.')
+        return
+      }
       showAdminToast(`Sesi "${name}" berhasil ditambahkan!`)
     }
     closeModals()
@@ -3288,33 +4577,44 @@ function attachDashboardEvents(): void {
     closeModals()
   })
 
-  const publishIds = (ids: string[]) => {
+  const publishIds = async (ids: string[]) => {
     if (!ids.length) {
-      showAdminToast('Pilih minimal 1 makalah berstatus Camera Ready.')
+      showAdminToast('Pilih minimal 1 makalah berstatus Camera Ready yang sudah lunas pembayarannya.')
       return
     }
-    ids.forEach((id) => {
+    const unpaid = ids.filter((id) => {
       const item = submissionsData.find((s) => s.id === id)
-      if (item) item.status = 'Published'
+      return item && !getPresenterPaymentInfo(item).paid
     })
-    apiRequest('/api/submissions/publish-batch', {
-      method: 'POST',
-      body: JSON.stringify({ paperIds: ids }),
-    }).catch(() => {})
-    state.selectedPublishIds = []
-    renderApp()
-    showAdminToast(`${ids.length} makalah berhasil dipublikasikan (Published)!`)
+    if (unpaid.length > 0) {
+      showAdminToast(`Makalah ${unpaid.join(', ')} belum dapat dipublikasikan karena presenter belum melunasi registrasi seminar.`)
+      return
+    }
+    try {
+      const res = await apiRequest<{ ok: boolean; publishedCount: number; blockedIds?: string[] }>(
+        '/api/submissions/publish-batch',
+        {
+          method: 'POST',
+          body: JSON.stringify({ paperIds: ids }),
+        }
+      )
+      state.selectedPublishIds = []
+      await hydrateAdminFromApi()
+      showAdminToast(`${res.publishedCount} makalah berhasil dipublikasikan (Published)!`)
+    } catch (err) {
+      showAdminToast(err instanceof Error ? err.message : 'Gagal mempublikasikan makalah.')
+    }
   }
 
   document.querySelectorAll<HTMLButtonElement>('.btn-pub-publish').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-id')
-      if (id) publishIds([id])
+      if (id) void publishIds([id])
     })
   })
 
   document.getElementById('btn-publish-selected')?.addEventListener('click', () => {
-    publishIds(state.selectedPublishIds)
+    void publishIds(state.selectedPublishIds)
   })
 
   document.querySelectorAll<HTMLButtonElement>('.btn-pub-return').forEach((btn) => {
@@ -3346,33 +4646,121 @@ function attachDashboardEvents(): void {
     closeModals()
   })
 
-  // SETTINGS
-  document.getElementById('form-admin-settings')?.addEventListener('submit', (e) => {
-    e.preventDefault()
-    const name = (document.getElementById('admin-set-name') as HTMLInputElement)?.value.trim()
-    const email = (document.getElementById('admin-set-email') as HTMLInputElement)?.value.trim()
-    const newPass = (document.getElementById('admin-set-new-password') as HTMLInputElement)?.value
-    const confirmPass = (document.getElementById('admin-set-confirm-password') as HTMLInputElement)?.value
+  // SETTINGS & MANAGE ALL ACCOUNTS
+  document.getElementById('input-users-search')?.addEventListener('input', (e) => {
+    state.usersSearch = (e.target as HTMLInputElement).value
+    renderApp()
+    const el = document.getElementById('input-users-search') as HTMLInputElement | null
+    el?.focus()
+    el?.setSelectionRange(state.usersSearch.length, state.usersSearch.length)
+  })
 
-    if (newPass && newPass !== confirmPass) {
-      alert('Konfirmasi kata sandi baru tidak cocok!')
+  document.getElementById('select-users-role')?.addEventListener('change', (e) => {
+    state.usersRoleFilter = (e.target as HTMLSelectElement).value
+    renderApp()
+  })
+
+  document.getElementById('btn-add-user')?.addEventListener('click', () => {
+    state.editingUser = null
+    state.modal = 'tambahAkun'
+    renderApp()
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-user-edit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.getAttribute('data-id'))
+      const found = usersData.find((u) => u.id === id)
+      if (found) {
+        state.editingUser = { ...found }
+        state.modal = 'editAkun'
+        renderApp()
+      }
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-user-delete').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.getAttribute('data-id'))
+      const found = usersData.find((u) => u.id === id)
+      if (!found || !confirm(`Hapus akun ${found.name} (${found.email}) secara permanen?\nSeluruh data terkait akun ini (makalah, registrasi, transaksi, penugasan review, dan notifikasi) juga akan ikut dihapus permanen.`)) return
+      try {
+        await apiRequest(`/api/admin/users/${id}`, { method: 'DELETE' })
+        showAdminToast(`Akun ${found.name} berhasil dihapus.`)
+        await hydrateAdminFromApi()
+      } catch (err) {
+        showAdminToast(err instanceof Error ? err.message : 'Gagal menghapus akun.')
+      }
+    })
+  })
+
+  document.getElementById('akun-role')?.addEventListener('change', (e) => {
+    const val = (e.target as HTMLSelectElement).value
+    const wrap = document.getElementById('akun-reviewer-fields')
+    if (wrap) wrap.style.display = val === 'reviewer' ? '' : 'none'
+  })
+
+  document.getElementById('form-manage-account')?.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const name = (document.getElementById('akun-name') as HTMLInputElement)?.value.trim()
+    const email = (document.getElementById('akun-email') as HTMLInputElement)?.value.trim()
+    const role = ((document.getElementById('akun-role') as HTMLSelectElement)?.value || 'author') as ManagedUserItem['role']
+    const institution = (document.getElementById('akun-institution') as HTMLInputElement)?.value.trim()
+    const expertise = (document.getElementById('akun-expertise') as HTMLInputElement)?.value.trim()
+    const status = ((document.getElementById('akun-status') as HTMLSelectElement)?.value || 'Aktif') as 'Aktif' | 'Nonaktif'
+    const passwordVal = (document.getElementById('akun-password') as HTMLInputElement)?.value || ''
+
+    if (passwordVal && passwordVal.length < 8) {
+      showAdminToast('Kata sandi minimal harus 8 karakter.')
       return
     }
 
-    if (name) adminProfile.name = name
-    if (email) adminProfile.email = email
-    apiRequest('/api/auth/admin-profile', {
-      method: 'PUT',
-      body: JSON.stringify({
-        currentEmail: adminProfile.email,
-        name,
-        email,
-        newPassword: newPass || undefined,
-      }),
-    }).catch(() => {})
-
-    renderApp()
-    showAdminToast('Pengaturan akun administrator berhasil disimpan!')
+    try {
+      if (state.editingUser) {
+        const resp = await apiRequest<{ user: ManagedUserItem; token?: string }>(
+          `/api/admin/users/${state.editingUser.id}`,
+          {
+            method: 'PUT',
+            body: JSON.stringify({
+              name,
+              email,
+              institution,
+              role,
+              status,
+              expertise,
+              newPassword: passwordVal || undefined,
+            }),
+          }
+        )
+        if (resp.token) {
+          adminProfile.name = resp.user.name
+          adminProfile.email = resp.user.email
+          const existingSession = getSavedAuthSession()
+          saveAuthSession({
+            user: { id: resp.user.id, name: resp.user.name, email: resp.user.email, institution: resp.user.institution, role: 'admin' },
+            token: resp.token,
+            remember: existingSession?.remember ?? true,
+          })
+        }
+        showAdminToast(`Akun ${resp.user.name} berhasil diperbarui!`)
+      } else {
+        const resp = await apiRequest<{ user: ManagedUserItem }>('/api/admin/users', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            email,
+            institution,
+            role,
+            expertise,
+            password: passwordVal,
+          }),
+        })
+        showAdminToast(`Akun baru ${resp.user.name} (${resp.user.role}) berhasil ditambahkan!`)
+      }
+      closeModals()
+      await hydrateAdminFromApi()
+    } catch (err) {
+      showAdminToast(err instanceof Error ? err.message : 'Gagal menyimpan data akun.')
+    }
   })
 
   // MODAL CLOSE & EXPORT
@@ -3384,12 +4772,130 @@ function attachDashboardEvents(): void {
   })
 
   document.getElementById('btn-confirm-export')?.addEventListener('click', () => {
-    showAdminToast('File data submission berhasil diunduh.')
+    const fmt =
+      (document.querySelector<HTMLInputElement>('input[name="export-fmt"]:checked')?.value as 'csv' | 'pdf') || 'csv'
+    const stamp = new Date().toISOString().slice(0, 10)
+
+    const triggerBlobDownload = (blob: Blob, filename: string) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+
+    if (fmt === 'csv') {
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+      const header = ['ID', 'Judul', 'Author', 'Afiliasi', 'Email', 'Seminar', 'Track', 'Status', 'Tanggal', 'Reviewer', 'Nilai Rata-rata', 'DOI']
+      const rows = submissionsData.map((s) => {
+        const revs = monitoringData
+          .filter((m) => m.paperId === s.id)
+          .map((m) => m.reviewer)
+          .join('; ')
+        return [
+          s.id,
+          s.title,
+          s.author,
+          s.affiliation,
+          s.authorEmail,
+          s.conference,
+          s.category,
+          s.status,
+          s.date,
+          revs || '-',
+          getPaperAvgScore(s.id),
+          s.publicationInfo?.doi || '-',
+        ]
+          .map(esc)
+          .join(',')
+      })
+      const csvText = '\uFEFF' + [header.map(esc).join(','), ...rows].join('\r\n')
+      triggerBlobDownload(new Blob([csvText], { type: 'text/csv;charset=utf-8;' }), `PubDesk_Submissions_${stamp}.csv`)
+      showAdminToast(`Ekspor CSV (${submissionsData.length} makalah) berhasil diunduh.`)
+      closeModals()
+      return
+    }
+
+    const pdfSafe = (v: string) => v.replace(/[^\x20-\x7E]/g, ' ').replace(/([()\\])/g, '\\$1')
+    const lines: string[] = [
+      `Tanggal Ekspor: ${stamp} | Total Makalah: ${submissionsData.length}`,
+      '--------------------------------------------------------------------------',
+    ]
+    for (const s of submissionsData) {
+      const revs = monitoringData
+        .filter((m) => m.paperId === s.id)
+        .map((m) => m.reviewer)
+        .join(', ')
+      lines.push(`${s.id} | [${s.status}] | ${s.conference} | Skor: ${getPaperAvgScore(s.id)}`)
+      lines.push(`  Judul : ${s.title.slice(0, 74)}`)
+      lines.push(`  Author: ${s.author.slice(0, 36)} (${s.affiliation.slice(0, 30)})`)
+      lines.push(`  Rev   : ${(revs || 'Belum ditugaskan').slice(0, 68)}`)
+      lines.push('')
+    }
+
+    const linesPerPage = 42
+    const chunks: string[][] = []
+    for (let i = 0; i < lines.length; i += linesPerPage) {
+      chunks.push(lines.slice(i, i + linesPerPage))
+    }
+    if (chunks.length === 0) chunks.push(['Tidak ada data submission.'])
+
+    const totalPages = chunks.length
+    const fontObjId = 3 + totalPages * 2
+    const pageObjIds = chunks.map((_, i) => 3 + i * 2)
+    const objs: string[] = []
+    objs.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+    objs.push(`2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${totalPages} >>\nendobj\n`)
+
+    chunks.forEach((pageLines, idx) => {
+      const pageId = 3 + idx * 2
+      const contentId = pageId + 1
+      const streamLines = [
+        'BT',
+        '/F1 12 Tf',
+        '42 790 Td',
+        `(PubDesk - Rekapitulasi Paper Submissions \\(Hal. ${idx + 1}/${totalPages}\\)) Tj`,
+        '/F1 9 Tf',
+        '0 -20 Td',
+        ...pageLines.flatMap((line) => [`(${pdfSafe(line)}) Tj`, '0 -16 Td']),
+        'ET',
+      ].join('\n')
+      objs.push(
+        `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${contentId} 0 R /Resources << /Font << /F1 ${fontObjId} 0 R >> >> >>\nendobj\n`
+      )
+      objs.push(`${contentId} 0 obj\n<< /Length ${streamLines.length} >>\nstream\n${streamLines}\nendstream\nendobj\n`)
+    })
+
+    objs.push(`${fontObjId} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`)
+
+    let pdf = '%PDF-1.4\n'
+    const offsets = [0]
+    for (const obj of objs) {
+      offsets.push(pdf.length)
+      pdf += obj
+    }
+    const xrefPos = pdf.length
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`
+    for (const off of offsets.slice(1)) {
+      pdf += String(off).padStart(10, '0') + ' 00000 n \n'
+    }
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`
+    triggerBlobDownload(new Blob([pdf], { type: 'application/pdf' }), `PubDesk_Submissions_${stamp}.pdf`)
+    showAdminToast(`Laporan PDF (${submissionsData.length} makalah) berhasil diunduh.`)
     closeModals()
   })
 
   document.getElementById('btn-admin-bell')?.addEventListener('click', () => {
-    showAdminToast('3 Pengingat baru: Ada 2 reviewer yang mendekati deadline review.')
+    const pendingCount = monitoringData.filter((m) => m.status !== 'Selesai').length
+    const lateCount = monitoringData.filter((m) => m.status === 'Terlambat').length
+    showAdminToast(
+      pendingCount > 0
+        ? `${pendingCount} review masih dalam proses (${lateCount} terlambat).`
+        : 'Seluruh penugasan review saat ini telah selesai.'
+    )
   })
 }
 

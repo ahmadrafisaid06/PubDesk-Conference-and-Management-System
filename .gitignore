@@ -24,5 +24,5 @@ dist-ssr
 *.sw?
 
 .vercel
-server/pubdesk.db*
+.env
 server/uploads/

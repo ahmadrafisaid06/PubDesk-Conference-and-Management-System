@@ -1,6 +1,8 @@
 import './style.css'
 import './reviewer.css'
-import { apiRequest, apiSafeGet } from './api'
+import { apiRequest } from './api'
+import { hydratePdfPreviewContainers } from './pdfPreview'
+import { getSavedAuthSession, clearSavedAuthSession, appendAuthTokenToUrl } from './authSession'
 
 // ─────────────────────────────────────────
 // ICONS
@@ -106,21 +108,28 @@ function saveReviewerViewState() {
 }
 
 function restoreReviewerViewState() {
+  const savedAuth = getSavedAuthSession('reviewer')
+  if (savedAuth?.user?.role === 'reviewer') {
+    state.isLoggedIn = true
+    reviewerUser.name = savedAuth.user.name
+    reviewerUser.email = savedAuth.user.email
+    if (savedAuth.user.institution) reviewerUser.institution = savedAuth.user.institution
+  } else {
+    state.isLoggedIn = false
+  }
   try {
     const raw = sessionStorage.getItem(REVIEWER_VIEW_STATE_KEY)
     if (!raw) return
     const saved = JSON.parse(raw) as {
-      isLoggedIn?: boolean
       currentView?: ReviewerView
       selectedPaperId?: string
       manuscriptSubtab?: 'abstrak' | 'manuskrip' | 'riwayat'
       reviewerUser?: Partial<typeof reviewerUser>
     }
-    if (typeof saved.isLoggedIn === 'boolean') state.isLoggedIn = saved.isLoggedIn
     if (saved.currentView) state.currentView = saved.currentView
     if (saved.selectedPaperId) state.selectedPaperId = saved.selectedPaperId
     if (saved.manuscriptSubtab) state.manuscriptSubtab = saved.manuscriptSubtab
-    if (saved.reviewerUser?.email) {
+    if (state.isLoggedIn && saved.reviewerUser?.email && saved.reviewerUser.email === reviewerUser.email) {
       Object.assign(reviewerUser, saved.reviewerUser)
     }
   } catch {
@@ -152,6 +161,7 @@ interface ReviewerState {
   myReviewsFilter: string
   profileModalOpen: boolean
   previewModalOpen: boolean
+  previewDocType: 'manuscript' | 'revision' | 'final'
   reviewErrorMsg: string
   // Revision decision
   revisiCatatan: string
@@ -168,9 +178,12 @@ const state: ReviewerState = {
   myReviewsFilter: 'all',
   profileModalOpen: false,
   previewModalOpen: false,
+  previewDocType: 'manuscript',
   reviewErrorMsg: '',
   revisiCatatan: '',
 }
+
+let revProfilePassMsg: { type: 'error' | 'success'; text: string } | null = null
 
 const reviewerUser = {
   name: '',
@@ -180,7 +193,16 @@ const reviewerUser = {
   expertise: '',
 }
 
+interface PaperActivityItem {
+  id?: number
+  actor: string
+  eventType: string
+  description: string
+  date: string
+}
+
 interface AssignedPaperItem {
+  assignmentId?: number
   id: string
   title: string
   shortTitle: string
@@ -188,10 +210,24 @@ interface AssignedPaperItem {
   assignedDate: string
   deadline: string
   status: 'Belum direview' | 'In Review' | 'Completed'
+  responseStatus?: 'pending' | 'accepted' | 'declined'
+  declineReason?: string
+  submissionStatus?: string
+  submittedDate?: string
   badgeClass: string
   abstract: string
   keywords: string
   fileName: string
+  fileUrl?: string
+  revisionFile?: string
+  revisionUrl?: string
+  revisionNotes?: string
+  revisionSubmittedAt?: string
+  revisionDeadline?: string
+  finalFile?: string
+  finalUrl?: string
+  finalSubmittedAt?: string
+  decisionNotes?: string
   fileSize: string
   originalitas?: string
   metodologi?: string
@@ -199,6 +235,7 @@ interface AssignedPaperItem {
   komentar?: string
   rekomendasi?: string
   submittedAt?: string
+  history?: PaperActivityItem[]
 }
 
 const assignedPapers: AssignedPaperItem[] = []
@@ -224,11 +261,25 @@ function getSelectedPaper(): AssignedPaperItem {
 
 const notificationsList: Array<{
   id: string
+  paperId?: string
   icon: string
   title: string
+  message?: string
   time: string
+  read?: boolean
   actionView: ReviewerView
 }> = []
+
+function getReviewerInitials(name: string): string {
+  const parts = name
+    .replace(/\b(Dr|Prof|Ir|H|Hj)\.?\s+/gi, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (parts.length === 0) return 'RV'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[1][0]).toUpperCase()
+}
 
 // ─────────────────────────────────────────
 // HELPER TOAST
@@ -321,20 +372,40 @@ function renderDashboardView(): string {
       <div class="rev-card-header">
         <h3 class="rev-card-title">Pengingat</h3>
       </div>
-      <div>
-        ${assignedPapers
-          .slice(0, 3)
-          .map(
-            (p) => `
-          <div class="rev-reminder-item">
-            <div class="rev-reminder-left">
-              <span class="rev-reminder-icon ${p.status === 'Belum direview' ? 'urgent' : ''}">${revIcons.bell}</span>
-              <span>${p.id}</span>
+      <div class="rev-reminder-list">
+        ${(() => {
+          const adminReminders = notificationsList
+            .filter((n) => n.title.toLowerCase().includes('pengingat') || !n.read)
+            .slice(0, 4)
+          const reminderRows = adminReminders.map(
+            (n) => `
+          <div class="rev-reminder-item" data-open-view="${n.actionView || 'review-paper'}" data-paper-id="${n.paperId || ''}" style="cursor:pointer;">
+            <div class="rev-reminder-left" style="min-width:0;">
+              <span class="rev-reminder-icon urgent">${revIcons.bell}</span>
+              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${n.title}">${n.title}</span>
             </div>
-            <span class="rev-reminder-time">${p.status === 'Completed' ? 'Completed' : p.deadline}</span>
+            <span class="rev-reminder-time" style="flex-shrink:0;">${n.read ? n.time : 'Baru'}</span>
           </div>`
           )
-          .join('')}
+          const deadlineRows = assignedPapers
+            .filter((p) => p.status !== 'Completed')
+            .slice(0, 3)
+            .map(
+              (p) => `
+          <div class="rev-reminder-item" data-open-view="review-paper" data-paper-id="${p.id}" style="cursor:pointer;">
+            <div class="rev-reminder-left">
+              <span class="rev-reminder-icon ${p.status === 'Belum direview' ? 'urgent' : ''}">${revIcons.clock}</span>
+              <span>${p.id} — Tenggat Review</span>
+            </div>
+            <span class="rev-reminder-time">${p.deadline}</span>
+          </div>`
+            )
+          const combined = [...reminderRows, ...deadlineRows].join('')
+          return (
+            combined ||
+            `<div style="padding:18px 6px; font-size:13px; color:#94a3b8;">Tidak ada pengingat review yang tertunda.</div>`
+          )
+        })()}
       </div>
     </div>
   </div>
@@ -357,17 +428,25 @@ function renderAssignedPapersView(): string {
 
   const rows = filtered
     .map(
-      (p) => `
+      (p) => {
+        const respBadge =
+          p.responseStatus === 'declined'
+            ? `<span class="rev-badge rev-badge-red" style="margin-left:6px;">Ditolak / COI</span>`
+            : p.responseStatus === 'pending'
+              ? `<span class="rev-badge rev-badge-yellow" style="margin-left:6px;">Perlu Konfirmasi</span>`
+              : ''
+        return `
     <tr style="cursor:pointer;" data-paper-id="${p.id}" class="assigned-row">
       <td class="rev-table-id">${p.id}</td>
       <td class="rev-table-title" title="${p.title}">${p.shortTitle}</td>
       <td class="rev-table-date">${p.assignedDate}</td>
       <td class="rev-table-date">${p.deadline}</td>
       <td>
-        <span class="rev-badge ${p.badgeClass}">${p.status}</span>
+        <span class="rev-badge ${p.badgeClass}">${p.status}</span>${respBadge}
       </td>
     </tr>
   `
+      }
     )
     .join('')
 
@@ -414,18 +493,99 @@ function renderManuscriptCard(): string {
     `
   } else if (state.manuscriptSubtab === 'manuskrip') {
     subtabContent = `
-      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; font-size:13px; color:#475569;">
-        <div style="font-weight:600; color:#0f172a; margin-bottom:8px;">File Manuskrip Utama:</div>
-        <div>📄 ${paper.fileName} (${paper.fileSize})</div>
-        <div style="font-size:12px; color:#94a3b8; margin-top:4px;">Ditugaskan pada ${paper.assignedDate}</div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px; font-size:13px; color:#475569;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+            <span style="font-weight:600; color:#0f172a;">File Manuskrip Awal: 📄 ${paper.fileName}</span>
+            <span style="font-size:11.5px; color:#64748b;">Dikirim: ${paper.submittedDate || '-'}</span>
+          </div>
+          ${
+            paper.id !== '-'
+              ? `<div class="rev-pdf-viewer-wrap" style="margin-top:10px; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">
+                  <div
+                    class="pdf-canvas-viewer pdf-canvas-viewer-inline"
+                    data-pdf-url="/api/submissions/${encodeURIComponent(paper.id)}/download?type=manuscript&inline=1"
+                    aria-label="Pratinjau PDF Manuskrip ${paper.id}"
+                  ></div>
+                </div>`
+              : ''
+          }
+        </div>
+        ${
+          paper.revisionFile
+            ? `<div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px 14px; font-size:13px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:600;">File Revisi Terbaru: 📄 ${paper.revisionFile}</div>
+                  <div style="font-size:12px; color:#3b82f6; margin-top:2px;">Diunggah pada ${paper.revisionSubmittedAt || 'Baru dikirim'}</div>
+                </div>
+                <button type="button" class="rev-btn-outline" id="btn-preview-revisi-inline" style="padding:6px 12px; font-size:12px;">
+                  Pratinjau Revisi PDF
+                </button>
+              </div>`
+            : ''
+        }
       </div>
     `
   } else {
+    const historyItems: PaperActivityItem[] =
+      paper.history && paper.history.length > 0
+        ? paper.history
+        : [
+            ...(paper.submittedDate
+              ? [
+                  {
+                    actor: 'Author',
+                    eventType: 'submitted',
+                    description: `Manuskrip "${paper.fileName}" dikirim ke sistem.`,
+                    date: paper.submittedDate,
+                  },
+                ]
+              : []),
+            {
+              actor: 'Admin',
+              eventType: 'assigned',
+              description: `Manuskrip (${paper.id}) ditugaskan ke ${reviewerUser.name || 'Reviewer'} (Deadline: ${paper.deadline}).`,
+              date: paper.assignedDate,
+            },
+            ...(paper.submittedAt
+              ? [
+                  {
+                    actor: reviewerUser.name || 'Reviewer',
+                    eventType: 'review_submitted',
+                    description: `Penilaian final review dikirim (${paper.rekomendasi || '-'}).`,
+                    date: paper.submittedAt,
+                  },
+                ]
+              : []),
+            ...(paper.revisionFile
+              ? [
+                  {
+                    actor: 'Author',
+                    eventType: 'revision_uploaded',
+                    description: `File revisi "${paper.revisionFile}" diunggah oleh Author.`,
+                    date: paper.revisionSubmittedAt || 'Baru diunggah',
+                  },
+                ]
+              : []),
+          ]
+
     subtabContent = `
-      <div style="font-size:13px; color:#475569; display:flex; flex-direction:column; gap:8px;">
-        <div>• <strong>${paper.assignedDate}:</strong> Manuskrip (${paper.id}) ditugaskan ke Dr. Budi Santoso.</div>
-        <div>• <strong>Status saat ini:</strong> ${paper.status}</div>
-        ${paper.submittedAt ? `<div>• <strong>${paper.submittedAt}:</strong> Penilaian final dikirim (Completed).</div>` : ''}
+      <div class="rev-history-timeline">
+        ${historyItems
+          .map(
+            (h) => `
+          <div class="rev-history-item">
+            <div class="rev-history-dot ${h.eventType}"></div>
+            <div class="rev-history-body">
+              <div class="rev-history-top">
+                <span class="rev-history-actor">${h.actor}</span>
+                <span class="rev-history-date">${h.date}</span>
+              </div>
+              <div class="rev-history-desc">${h.description}</div>
+            </div>
+          </div>`
+          )
+          .join('')}
       </div>
     `
   }
@@ -472,6 +632,43 @@ function renderReviewPaperView(): string {
   const kej = paper.kejelasan || ''
   const komen = paper.komentar || ''
   const rekom = paper.rekomendasi || ''
+  const isPendingConfirm = paper.responseStatus === 'pending' && paper.id !== '-'
+  const isDeclined = paper.responseStatus === 'declined' && paper.id !== '-'
+
+  const confirmBannerHtml = isPendingConfirm
+    ? `<div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:14px; margin-bottom:6px; font-size:12.5px; color:#1e3a8a;">
+        <div style="font-weight:700; margin-bottom:4px;">Konfirmasi Kesediaan &amp; Conflict of Interest (COI)</div>
+        <div style="color:#1e40af; line-height:1.5; margin-bottom:10px;">
+          Pastikan tidak ada benturan kepentingan dengan topik/penulis naskah ini sebelum memulai evaluasi.
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="rev-btn-primary" id="btn-accept-assignment" style="padding:7px 14px; font-size:12.5px;">
+            Terima Penugasan
+          </button>
+          <button type="button" class="rev-btn-outline" id="btn-toggle-decline-box" style="padding:7px 14px; font-size:12.5px; color:#b91c1c; border-color:#fecaca;">
+            Tolak / Ada COI
+          </button>
+        </div>
+        <div id="decline-assignment-box" style="display:none; margin-top:12px; padding-top:10px; border-top:1px dashed #93c5fd;">
+          <div class="rev-form-group" style="margin-bottom:8px;">
+            <label class="rev-form-label">Alasan Penolakan / COI</label>
+            <select id="decline-reason-select" class="rev-form-select">
+              <option value="Conflict of Interest (COI) dengan penulis atau afiliasi">Conflict of Interest (COI) dengan penulis atau afiliasi</option>
+              <option value="Topik makalah di luar bidang kepakaran">Topik makalah di luar bidang kepakaran</option>
+              <option value="Beban review / jadwal tidak mencukupi">Beban review / jadwal tidak mencukupi</option>
+            </select>
+          </div>
+          <textarea id="decline-reason-note" class="rev-form-textarea" style="min-height:64px; margin-bottom:8px;" placeholder="Tambahkan keterangan tambahan (opsional)..."></textarea>
+          <button type="button" class="rev-btn-primary" id="btn-confirm-decline-assignment" style="background:#dc2626; padding:7px 14px; font-size:12.5px;">
+            Konfirmasi Penolakan Tugas
+          </button>
+        </div>
+      </div>`
+    : isDeclined
+      ? `<div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:12px 14px; font-size:12.5px; color:#991b1b;">
+          <strong>Penugasan Ditolak (${paper.id}):</strong> ${paper.declineReason || 'Conflict of Interest / Tidak bersedia'}. Admin dapat menugaskan reviewer lain.
+        </div>`
+      : ''
 
   return `
   <div class="rev-split-layout">
@@ -484,12 +681,13 @@ function renderReviewPaperView(): string {
         <h3 class="rev-card-title">Form review (${paper.id})</h3>
         <span class="rev-badge ${paper.badgeClass}">${paper.status}</span>
       </div>
+      ${confirmBannerHtml}
       ${
         state.reviewErrorMsg
           ? `<div style="background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; font-size:12.5px; padding:10px 12px; border-radius:8px;">${state.reviewErrorMsg}</div>`
           : ''
       }
-      <form id="form-review-submit" style="display:flex; flex-direction:column; gap:14px;">
+      <form id="form-review-submit" style="display:flex; flex-direction:column; gap:14px; ${isDeclined ? 'opacity:0.55; pointer-events:none;' : ''}">
         <div class="rev-form-group">
           <label class="rev-form-label">Originalitas</label>
           <select class="rev-form-select" id="input-orig">
@@ -609,30 +807,135 @@ function renderHasilReviewView(): string {
   `
 }
 
-// SCREEN 5: Revisi Paper (Dinamis per selectedPaperId)
+// SCREEN 5: Revisi Paper (Dinamis dari database & upload revisi Author)
 function renderRevisiPaperView(): string {
   const paper = getSelectedPaper()
+  const hasRevision = Boolean(paper.revisionFile || paper.revisionUrl || paper.submissionStatus === 'Revised')
+  const papersWithRevision = assignedPapers.filter(
+    (p) => Boolean(p.revisionFile || p.revisionUrl || p.submissionStatus === 'Revised')
+  )
+
+  const switcherHtml =
+    assignedPapers.length > 0
+      ? `<div class="rev-paper-switcher-bar">
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <span style="font-size:11.5px; font-weight:700; color:#64748b; text-transform:uppercase;">Pilih Makalah</span>
+            <span style="font-size:12.5px; color:#475569;">Menampilkan status revisi terbaru dari Author (${papersWithRevision.length} makalah ada revisi)</span>
+          </div>
+          <select class="rev-filter-select" id="revisi-select-paper" style="min-width:260px; width:auto;">
+            ${assignedPapers
+              .map((p) => {
+                const revTag =
+                  p.revisionFile || p.revisionUrl || p.submissionStatus === 'Revised' ? ' [Revisi Masuk]' : ''
+                return `<option value="${p.id}" ${p.id === paper.id ? 'selected' : ''}>${p.id} — ${p.shortTitle}${revTag}</option>`
+              })
+              .join('')}
+          </select>
+        </div>`
+      : ''
+
+  if (!hasRevision) {
+    const jumpButtons = papersWithRevision
+      .map(
+        (p) =>
+          `<button type="button" class="rev-btn-outline btn-jump-revision-paper" data-paper-id="${p.id}" style="font-size:12.5px; padding:7px 14px;">
+            Lihat Revisi ${p.id} (${p.shortTitle})
+          </button>`
+      )
+      .join('')
+
+    return `
+    <div class="rev-revisi-container">
+      ${switcherHtml}
+      <div class="rev-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+          <h3 class="rev-card-title">Status Revisi Paper (${paper.id})</h3>
+          <span class="rev-badge rev-badge-gray">${paper.submissionStatus || paper.status}</span>
+        </div>
+        <p style="font-size:13.5px; color:#64748b; line-height:1.65; margin-bottom:12px;">
+          <strong>${paper.title}</strong><br/>
+          Author belum mengunggah file revisi terbaru untuk makalah <strong>${paper.id}</strong>.${
+            paper.revisionDeadline ? ` Batas waktu revisi: <strong>${paper.revisionDeadline}</strong>.` : ''
+          }
+        </p>
+        ${
+          paper.decisionNotes
+            ? `<div style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; font-size:13px; color:#334155; margin-bottom:12px;">
+                <strong>Catatan Permintaan Revisi Panitia:</strong><br/>${paper.decisionNotes}
+              </div>`
+            : ''
+        }
+        ${
+          jumpButtons
+            ? `<div style="margin-top:14px; padding-top:14px; border-top:1px solid #f1f5f9;">
+                <div style="font-size:12.5px; font-weight:600; color:#0f172a; margin-bottom:8px;">Makalah lain yang sudah mengunggah revisi:</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">${jumpButtons}</div>
+              </div>`
+            : ''
+        }
+      </div>
+    </div>`
+  }
+
   return `
   <div class="rev-revisi-container">
+    ${switcherHtml}
+
     <!-- TOP CARD: REVISI PAPER TERSEDIA -->
     <div class="rev-card">
-      <h3 class="rev-card-title" style="margin-bottom:8px;">Revisi paper tersedia (${paper.id})</h3>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
+        <h3 class="rev-card-title">Revisi paper tersedia (${paper.id})</h3>
+        <span class="rev-badge ${paper.submissionStatus === 'Revision Required' ? 'rev-badge-yellow' : 'rev-badge-green'}">
+          Status Makalah: ${paper.submissionStatus || 'Revised'}
+        </span>
+      </div>
       <p style="font-size:13.5px; color:#64748b; line-height:1.6;">
         <strong>${paper.title}</strong><br/>
-        Author telah mengunggah versi revisi untuk paper ${paper.id}. Periksa perubahan dan berikan evaluasi lanjutan.
+        Author telah mengunggah versi revisi untuk paper ${paper.id}. Silakan unduh naskah revisi, periksa tanggapan author, lalu berikan evaluasi lanjutan.
       </p>
 
       <div class="rev-attach-grid">
-        <div class="rev-attach-box" id="download-manuscript-revisi" data-file="${paper.fileName.replace('.pdf', '_Revisi.pdf')}" title="Klik untuk mengunduh manuskrip revisi">
-          <div class="rev-attach-icon">${revIcons.cloudUpload}</div>
-          <div class="rev-attach-name">${paper.fileName.replace('.pdf', '_Revisi.pdf')}</div>
-          <div class="rev-attach-meta">2.8 MB • 27 Okt 2026</div>
+        <div class="rev-pdf-card">
+          <div class="rev-pdf-card-head">
+            <div style="min-width:0;">
+              <div style="font-size:13px; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                📄 ${paper.revisionFile || `revisi_${paper.id}.pdf`}
+              </div>
+              <div style="font-size:11.5px; color:#64748b;">Diunggah: ${paper.revisionSubmittedAt || 'Baru dikirim'}</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="rev-btn-outline" id="btn-preview-revisi" style="padding:6px 10px; font-size:12px;">
+                Layar Penuh
+              </button>
+              <button type="button" class="rev-btn-outline" id="download-manuscript-revisi" data-file="${paper.revisionFile || `revisi_${paper.id}.pdf`}" style="padding:6px 10px; font-size:12px;">
+                Unduh
+              </button>
+            </div>
+          </div>
+          <div class="rev-pdf-viewer-wrap">
+            <div
+              class="pdf-canvas-viewer pdf-canvas-viewer-inline"
+              data-pdf-url="/api/submissions/${encodeURIComponent(paper.id)}/download?type=revision&inline=1"
+              aria-label="Pratinjau Revisi PDF ${paper.id}"
+            ></div>
+          </div>
         </div>
 
-        <div class="rev-attach-box" id="download-response-reviewers" title="Klik untuk mengunduh respon terhadap reviewers">
-          <div class="rev-attach-icon">${revIcons.cloudUpload}</div>
-          <div class="rev-attach-name">Response_to_Reviewers_${paper.id}.pdf</div>
-          <div class="rev-attach-meta">620 KB • 27 Okt 2026</div>
+        <div class="rev-response-card">
+          <div>
+            <div style="font-size:12px; font-weight:700; color:#0f172a; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:8px;">
+              Catatan Revisi / Response to Reviewers dari Author
+            </div>
+            <div style="font-size:13px; color:#334155; line-height:1.65; white-space:pre-line; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px;">
+              ${paper.revisionNotes ? paper.revisionNotes : '<span style="color:#94a3b8;">Author tidak menyertakan catatan teks tambahan.</span>'}
+            </div>
+          </div>
+          <div style="margin-top:12px; padding-top:10px; border-top:1px dashed #cbd5e1; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:#64748b;">
+            <span>Manuskrip Awal: <strong>${paper.fileName}</strong></span>
+            <button type="button" class="rev-btn-link" id="btn-preview-initial-from-revisi" style="padding:2px 6px; font-size:12px;">
+              Pratinjau Manuskrip Awal
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -641,11 +944,11 @@ function renderRevisiPaperView(): string {
     <div class="rev-card">
       <h3 class="rev-card-title" style="margin-bottom:16px;">Evaluasi revisi</h3>
       <div class="rev-form-group">
-        <label class="rev-form-label">Catatan keputusan</label>
-        <textarea class="rev-form-textarea" id="input-catatan-revisi" placeholder="Tuliskan hasil evaluasi revisi">${state.revisiCatatan}</textarea>
+        <label class="rev-form-label">Catatan evaluasi / keputusan reviewer</label>
+        <textarea class="rev-form-textarea" id="input-catatan-revisi" placeholder="Tuliskan hasil evaluasi revisi (mis. seluruh masukan sudah diperbaiki atau masih perlu perbaikan pada metodologi)">${state.revisiCatatan}</textarea>
       </div>
 
-      <div style="display:flex; align-items:center; gap:12px; margin-top:20px;">
+      <div style="display:flex; align-items:center; gap:12px; margin-top:20px; flex-wrap:wrap;">
         <button class="rev-btn-primary" id="btn-terima-revisi">
           Terima revisi
         </button>
@@ -755,12 +1058,17 @@ function renderFinalPaperView(): string {
   const metod = parseFloat(paper.metodologi || '4')
   const kej = parseFloat(paper.kejelasan || '4')
   const avg = ((orig + metod + kej) / 3).toFixed(1)
+  const hasFinalFile = Boolean(paper.finalFile || paper.finalUrl)
+  const revisionAcceptedInHistory = Boolean(
+    paper.history?.some((h) => h.eventType === 'revision_accepted') ||
+      ['Accepted', 'Camera Ready', 'Published'].includes(paper.submissionStatus || '')
+  )
 
   return `
   <div class="rev-split-layout">
     <!-- LEFT CARD -->
     <div class="rev-card" style="display:flex; flex-direction:column; gap:16px;">
-      <div class="rev-green-pill">Accepted for publication</div>
+      <div class="rev-green-pill">${paper.submissionStatus || (hasFinalFile ? 'Camera Ready' : 'Dalam Proses')}</div>
       <div>
         <h2 class="rev-paper-heading">${paper.title}</h2>
         <div class="rev-paper-track" style="margin-top:6px;">Paper ID ${paper.id} • ${paper.track}</div>
@@ -768,17 +1076,35 @@ function renderFinalPaperView(): string {
 
       <div style="margin-top:8px;">
         <h4 style="font-size:14px; font-weight:700; color:#0f172a; margin-bottom:12px;">Final camera-ready paper</h4>
-        <div class="rev-attach-box" id="btn-download-final-pdf" data-file="${paper.fileName.replace('.pdf', '_Final.pdf')}" style="margin-bottom:16px;">
-          <div class="rev-attach-icon">${revIcons.cloudUpload}</div>
-          <div class="rev-attach-name">${paper.fileName.replace('.pdf', '_Final.pdf')}</div>
-          <div class="rev-attach-meta">${paper.fileSize} • Versi final</div>
-        </div>
-      </div>
-
-      <div>
-        <button class="rev-btn-outline" id="btn-download-final-btn" data-file="${paper.fileName.replace('.pdf', '_Final.pdf')}">
-          Unduh final paper
-        </button>
+        ${
+          hasFinalFile
+            ? `<div class="rev-pdf-card" style="margin-bottom:14px;">
+                <div class="rev-pdf-card-head">
+                  <div>
+                    <div style="font-size:13px; font-weight:700; color:#0f172a;">📄 ${paper.finalFile || `final_${paper.id}.pdf`}</div>
+                    <div style="font-size:11.5px; color:#64748b;">Diunggah: ${paper.finalSubmittedAt || 'Diterima sistem'}</div>
+                  </div>
+                  <button type="button" class="rev-btn-outline" id="btn-preview-final-pdf" style="padding:6px 12px; font-size:12px;">
+                    Layar Penuh
+                  </button>
+                </div>
+                <div class="rev-pdf-viewer-wrap">
+                  <div
+                    class="pdf-canvas-viewer pdf-canvas-viewer-inline"
+                    data-pdf-url="/api/submissions/${encodeURIComponent(paper.id)}/download?type=final&inline=1"
+                    aria-label="Pratinjau Final Paper PDF ${paper.id}"
+                  ></div>
+                </div>
+              </div>
+              <div>
+                <button class="rev-btn-outline" id="btn-download-final-btn" data-file="${paper.finalFile || `final_${paper.id}.pdf`}">
+                  Unduh final paper
+                </button>
+              </div>`
+            : `<div style="padding:16px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px; font-size:13px; color:#64748b;">
+                Author belum mengunggah dokumen Camera Ready / Final Paper untuk makalah ini.
+              </div>`
+        }
       </div>
     </div>
 
@@ -789,34 +1115,34 @@ function renderFinalPaperView(): string {
       <div class="rev-scores-list" style="border-top:none; padding-top:0;">
         <div class="rev-score-row">
           <span>Originalitas</span>
-          <span class="rev-score-val">${orig.toFixed(1)}</span>
+          <span class="rev-score-val">${paper.originalitas ? orig.toFixed(1) : '-'}</span>
         </div>
         <div class="rev-score-row">
           <span>Metodologi</span>
-          <span class="rev-score-val">${metod.toFixed(1)}</span>
+          <span class="rev-score-val">${paper.metodologi ? metod.toFixed(1) : '-'}</span>
         </div>
         <div class="rev-score-row">
           <span>Kejelasan</span>
-          <span class="rev-score-val">${kej.toFixed(1)}</span>
+          <span class="rev-score-val">${paper.kejelasan ? kej.toFixed(1) : '-'}</span>
         </div>
         <div class="rev-score-row" style="margin-top:6px; padding-top:8px; border-top:1px dashed #e2e8f0;">
           <span style="font-weight:600; color:#0f172a;">Rata-rata</span>
-          <span class="rev-score-val highlight">${avg} / 5</span>
+          <span class="rev-score-val highlight">${paper.originalitas ? `${avg} / 5` : '-'}</span>
         </div>
       </div>
 
       <div class="rev-checklist">
         <div class="rev-check-item">
           <span class="rev-check-icon">${revIcons.checkCircle}</span>
-          <span>Review selesai</span>
+          <span>Review: ${paper.status === 'Completed' ? 'Selesai' : paper.status}</span>
         </div>
         <div class="rev-check-item">
           <span class="rev-check-icon">${revIcons.checkCircle}</span>
-          <span>Revisi disetujui</span>
+          <span>Revisi: ${revisionAcceptedInHistory ? 'Disetujui' : paper.revisionFile ? 'Menunggu Evaluasi' : 'Belum / Tidak Ada'}</span>
         </div>
         <div class="rev-check-item">
           <span class="rev-check-icon">${revIcons.checkCircle}</span>
-          <span>Final paper diterima</span>
+          <span>Final paper: ${hasFinalFile ? 'Diterima' : 'Menunggu Upload Author'}</span>
         </div>
       </div>
     </div>
@@ -826,16 +1152,18 @@ function renderFinalPaperView(): string {
 
 // SCREEN 8: Notifikasi
 function renderNotificationsView(): string {
-  const notifItems = notificationsList
-    .map(
-      (n) => `
-    <div class="rev-notif-item" data-notif-view="${n.actionView}" style="cursor:pointer;">
+  const notifItems = notificationsList.length
+    ? notificationsList
+        .map(
+          (n) => `
+    <div class="rev-notif-item" data-notif-view="${n.actionView}" data-paper-id="${n.paperId || ''}" style="cursor:pointer;">
       <div class="rev-notif-left">
         <div class="rev-notif-icon-circle">
           ${n.icon}
         </div>
         <div class="rev-notif-content">
           <span class="rev-notif-title">${n.title}</span>
+          ${n.message ? `<span style="font-size:12px; color:#475569;">${n.message}</span>` : ''}
           <span class="rev-notif-time">${n.time}</span>
         </div>
       </div>
@@ -844,8 +1172,9 @@ function renderNotificationsView(): string {
       </button>
     </div>
   `
-    )
-    .join('')
+        )
+        .join('')
+    : `<div style="padding:28px; text-align:center; color:#94a3b8; font-size:13px;">Belum ada notifikasi review terbaru.</div>`
 
   return `
   <div class="rev-notif-card">
@@ -860,6 +1189,15 @@ function renderNotificationsView(): string {
 // Profile Modal
 function renderProfileModal(): string {
   if (!state.profileModalOpen) return ''
+  const completedTotal = assignedPapers.filter((p) => p.status === 'Completed').length
+  const initials =
+    reviewerUser.name
+      .split(' ')
+      .filter(Boolean)
+      .slice(-2)
+      .map((s) => s[0])
+      .join('')
+      .toUpperCase() || 'RV'
 
   return `
   <div class="rev-modal-backdrop" id="profile-modal-backdrop">
@@ -871,7 +1209,7 @@ function renderProfileModal(): string {
 
       <div style="display:flex; align-items:center; gap:16px; margin-bottom:20px; padding:16px; background:#f8fafc; border-radius:12px; border:1px solid #e2e8f0;">
         <div class="rev-avatar-circle" style="width:52px; height:52px; font-size:18px;">
-          BS
+          ${initials}
         </div>
         <div>
           <h4 style="font-size:16px; font-weight:700; color:#0f172a;">${reviewerUser.name}</h4>
@@ -891,18 +1229,34 @@ function renderProfileModal(): string {
         </div>
         <div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #f1f5f9;">
           <span style="color:#64748b;">Total Penugasan:</span>
-          <span style="font-weight:700; color:#0284c7;">7 Paper</span>
+          <span style="font-weight:700; color:#0284c7;">${assignedPapers.length} Paper</span>
         </div>
         <div style="display:flex; justify-content:space-between; padding:8px 0;">
           <span style="color:#64748b;">Review Terselesaikan:</span>
-          <span style="font-weight:700; color:#166534;">4 Paper Selesai</span>
+          <span style="font-weight:700; color:#166534;">${completedTotal} Paper Selesai</span>
         </div>
       </div>
 
-      <div style="margin-top:22px; display:flex; justify-content:flex-end;">
-        <button class="rev-btn-primary" id="profile-modal-btn-close">
-          Tutup
-        </button>
+      <div style="margin-top:18px; padding-top:14px; border-top:1px solid #e2e8f0;">
+        <div style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px;">Ubah Kata Sandi</div>
+        ${
+          revProfilePassMsg
+            ? `<div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; font-size:12px; ${
+                revProfilePassMsg.type === 'error'
+                  ? 'background:#fef2f2; border:1px solid #fecaca; color:#b91c1c;'
+                  : 'background:#f0fdf4; border:1px solid #bbf7d0; color:#166534;'
+              }">${revProfilePassMsg.text}</div>`
+            : ''
+        }
+        <form id="form-rev-change-password" style="display:flex; flex-direction:column; gap:8px;">
+          <input type="password" id="rev-cur-pass" class="rev-form-input" placeholder="Kata sandi saat ini" required />
+          <input type="password" id="rev-new-pass" class="rev-form-input" placeholder="Kata sandi baru (minimal 8 karakter)" minlength="8" required />
+          <input type="password" id="rev-conf-pass" class="rev-form-input" placeholder="Ulangi kata sandi baru" minlength="8" required />
+          <div style="margin-top:6px; display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="rev-btn-outline" id="profile-modal-btn-close">Tutup</button>
+            <button type="submit" class="rev-btn-primary">Simpan Password</button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
@@ -912,30 +1266,72 @@ function renderProfileModal(): string {
 function renderPreviewModal(): string {
   if (!state.previewModalOpen) return ''
   const paper = getSelectedPaper()
+  const activeType =
+    state.previewDocType === 'revision' && !(paper.revisionFile || paper.revisionUrl)
+      ? 'manuscript'
+      : state.previewDocType === 'final' && !(paper.finalFile || paper.finalUrl)
+      ? 'manuscript'
+      : state.previewDocType
+
+  const activeFileName =
+    activeType === 'revision'
+      ? `Blind_Revision_${paper.id}.pdf`
+      : activeType === 'final'
+      ? `Camera_Ready_${paper.id}.pdf`
+      : `Blind_Manuscript_${paper.id}.pdf`
+
+  const pdfInlineUrl = `/api/submissions/${encodeURIComponent(paper.id)}/download?type=${activeType}&inline=1`
+  const pdfDownloadUrl = appendAuthTokenToUrl(`/api/submissions/${encodeURIComponent(paper.id)}/download?type=${activeType}`)
+
   return `
   <div class="rev-modal-backdrop" id="preview-modal-backdrop">
-    <div class="rev-modal" style="max-width:660px; max-height:88vh; overflow-y:auto;">
+    <div class="rev-modal rev-modal-pdf">
       <div class="rev-modal-header">
-        <h3 class="rev-modal-title">Pratinjau Dokumen Manuskrip (${paper.id})</h3>
+        <div>
+          <h3 class="rev-modal-title">Pratinjau Dokumen PDF (${paper.id})</h3>
+          <div style="font-size:12px; color:#64748b; margin-top:2px;">Blind Review Mode • ${activeFileName}</div>
+        </div>
         <button class="rev-modal-close" id="preview-modal-close">&times;</button>
       </div>
-      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:18px; font-size:13.5px; line-height:1.7; color:#334155;">
-        <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.05em; color:#64748b; margin-bottom:6px;">
-          Blind Review Mode • ${paper.fileName} (${paper.fileSize})
-        </div>
-        <h4 style="font-size:17px; font-weight:700; color:#0f172a; margin-bottom:10px;">${paper.title}</h4>
-        <p style="margin-bottom:12px;"><strong>Abstrak:</strong><br/>${paper.abstract}</p>
-        <p style="margin-bottom:12px;"><strong>Kata Kunci:</strong> ${paper.keywords}</p>
-        <div style="border-top:1px dashed #cbd5e1; padding-top:12px; color:#475569;">
-          <strong>Struktur Isi Dokumen PDF:</strong><br/>
-          1. Pendahuluan — Latar belakang masalah dan perumusan kontribusi di bidang ${paper.track}.<br/>
-          2. Tinjauan Pustaka &amp; Metodologi — Rancangan eksperimen dan dataset pengujian.<br/>
-          3. Hasil Eksperimen &amp; Pembahasan — Evaluasi metrik kinerja dan komparasi baseline.<br/>
-          4. Kesimpulan &amp; Daftar Pustaka.
-        </div>
+
+      <div class="rev-preview-doc-tabs">
+        <button type="button" class="rev-preview-doc-tab ${activeType === 'manuscript' ? 'active' : ''}" data-preview-type="manuscript">
+          Manuskrip Awal
+        </button>
+        ${
+          paper.revisionFile || paper.revisionUrl
+            ? `<button type="button" class="rev-preview-doc-tab ${activeType === 'revision' ? 'active' : ''}" data-preview-type="revision">
+                File Revisi Author
+              </button>`
+            : ''
+        }
+        ${
+          paper.finalFile || paper.finalUrl
+            ? `<button type="button" class="rev-preview-doc-tab ${activeType === 'final' ? 'active' : ''}" data-preview-type="final">
+                Final Paper
+              </button>`
+            : ''
+        }
       </div>
-      <div style="margin-top:18px; display:flex; justify-content:flex-end;">
-        <button class="rev-btn-primary" id="preview-modal-btn-close">Tutup Pratinjau</button>
+
+      <div class="rev-pdf-viewer-wrap" style="border:1px solid #e2e8f0; border-radius:10px; overflow:hidden;">
+        <div
+          class="pdf-canvas-viewer pdf-canvas-viewer-modal"
+          data-pdf-url="${pdfInlineUrl}"
+          aria-label="Pratinjau PDF ${paper.id}"
+        ></div>
+      </div>
+
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div style="font-size:12px; color:#64748b;">
+          <strong>Judul:</strong> ${paper.title}
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a href="${pdfDownloadUrl}" target="_blank" rel="noopener" class="rev-btn-outline" style="text-decoration:none; padding:8px 14px; font-size:12.5px;">
+            Unduh PDF
+          </a>
+          <button class="rev-btn-primary" id="preview-modal-btn-close">Tutup Pratinjau</button>
+        </div>
       </div>
     </div>
   </div>`
@@ -989,59 +1385,22 @@ function getHeaderInfo(): { title: string; subtitle: string } {
   }
 }
 
-// ─────────────────────────────────────────
-// RENDER: REVIEWER LOGIN PAGE (TANPA REGISTER)
-// ─────────────────────────────────────────
-function renderReviewerLoginPage(): string {
-  return `
-  <div class="auth-page">
-    <div class="auth-top-nav">
-      <a href="/" class="auth-back-btn" id="btn-reviewer-back-home" title="Kembali ke Beranda" style="text-decoration:none;">
-        ${revIcons.arrowLeft}
-        <span>Kembali ke Beranda</span>
-      </a>
-    </div>
-    <div class="auth-card">
-      <div class="auth-header">
-        <div class="auth-logo-badge" style="background-color:#1e293b;">P</div>
-        <h2 class="auth-title">Login Reviewer</h2>
-        <p style="font-size:12.5px; color:#64748b; margin-top:4px;">Portal Khusus Mitra Bestari & Reviewer</p>
-      </div>
-
-      <form class="auth-form" id="form-reviewer-login">
-        <div class="auth-field">
-          <label class="auth-label">Email institusi / reviewer</label>
-          <input type="email" class="auth-input" id="rev-login-email" placeholder="nama@univ.ac.id" required />
-        </div>
-        <div class="auth-field">
-          <label class="auth-label">Password</label>
-          <input type="password" class="auth-input" id="rev-login-password" placeholder="Masukkan password" required />
-        </div>
-        <div class="auth-row-options">
-          <label class="auth-checkbox-label">
-            <input type="checkbox" id="rev-login-remember" checked />
-            <span>Ingat saya</span>
-          </label>
-          <span class="auth-link-subtle" id="rev-link-forgot-pass">Lupa password?</span>
-        </div>
-        <button type="submit" class="auth-btn-primary" id="btn-submit-reviewer-login" style="background-color:#1e293b;">
-          Login Reviewer
-        </button>
-      </form>
-
-      <div class="auth-footer" style="margin-top:24px; padding-top:16px; border-top:1px solid #f1f5f9; font-size:12px; color:#94a3b8; line-height:1.6;">
-        <span>🔒 Hak akses khusus Reviewer. Kredensial akun dikelola langsung oleh Sekretariat Konferensi tanpa pendaftaran mandiri (tanpa register).</span>
-      </div>
-    </div>
-  </div>`
-}
-
 async function hydrateReviewerFromApi(email: string) {
-  const data = await apiSafeGet<{
+  let data: {
     reviewer?: { name: string; email: string; institution: string; expertise: string }
     assignedPapers: AssignedPaperItem[]
-    notifications: Array<{ id: string; title: string; time: string; actionView: string }>
-  }>(`/api/reviewer/bootstrap?email=${encodeURIComponent(email)}`)
+    notifications: Array<{ id: string; paperId?: string; title: string; message?: string; time: string; actionView: string }>
+  } | null = null
+  try {
+    data = await apiRequest(`/api/reviewer/bootstrap?email=${encodeURIComponent(email)}`)
+  } catch (err) {
+    const status = (err as { status?: number })?.status
+    if (status === 401 || status === 403) {
+      clearSavedAuthSession('reviewer')
+      window.location.replace('/?page=login')
+    }
+    return
+  }
   if (!data) return
   if (data.reviewer) {
     reviewerUser.name = data.reviewer.name
@@ -1058,53 +1417,17 @@ async function hydrateReviewerFromApi(email: string) {
   if (Array.isArray(data.notifications)) {
     const mapped = data.notifications.map((n) => ({
       id: n.id,
+      paperId: n.paperId || undefined,
       icon: revIcons.document,
       title: n.title,
+      message: n.message || undefined,
       time: n.time,
+      read: Boolean((n as { read?: boolean }).read),
       actionView: (n.actionView || 'assigned-papers') as ReviewerView,
     }))
     notificationsList.splice(0, notificationsList.length, ...mapped)
   }
   renderReviewerApp()
-}
-
-function attachReviewerLoginListeners() {
-  document.getElementById('btn-reviewer-back-home')?.addEventListener('click', () => {
-    try {
-      sessionStorage.removeItem('pubdesk_main_view_state_v1')
-    } catch {
-      // ignore
-    }
-  })
-
-  const form = document.getElementById('form-reviewer-login') as HTMLFormElement | null
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const email = (document.getElementById('rev-login-email') as HTMLInputElement)?.value.trim() || reviewerUser.email
-    const password = (document.getElementById('rev-login-password') as HTMLInputElement)?.value || ''
-
-    try {
-      const resp = await apiRequest<{ user: { name: string; email: string; institution?: string } }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password, role: 'reviewer' }),
-      })
-      reviewerUser.name = resp.user.name
-      reviewerUser.email = resp.user.email
-      if (resp.user.institution) reviewerUser.institution = resp.user.institution
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Email atau password reviewer tidak sesuai.')
-      return
-    }
-
-    state.isLoggedIn = true
-    await hydrateReviewerFromApi(reviewerUser.email)
-    showToast(`Selamat datang kembali, ${reviewerUser.name}!`)
-    renderReviewerApp()
-  })
-
-  document.getElementById('rev-link-forgot-pass')?.addEventListener('click', () => {
-    showToast('Tautan pemulihan kata sandi telah dikirimkan ke email institusi Anda.')
-  })
 }
 
 // ─────────────────────────────────────────
@@ -1115,11 +1438,10 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
   const container = document.querySelector<HTMLDivElement>(containerSelector)
   if (!container) return
 
-  // Tampilkan halaman login terlebih dahulu tanpa register
+  // Jika belum login sebagai reviewer, arahkan ke halaman login terpadu
   if (!state.isLoggedIn) {
     revMobileMenuOpen = false
-    container.innerHTML = renderReviewerLoginPage()
-    attachReviewerLoginListeners()
+    window.location.replace('/?page=login')
     return
   }
 
@@ -1164,6 +1486,11 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
         </button>
         <button class="rev-nav-item ${isNotifActive ? 'active' : ''}" id="nav-rev-notifications">
           ${revIcons.bell} Notifikasi
+          ${
+            notificationsList.some((n) => !n.read)
+              ? `<span style="margin-left:auto; background:#ef4444; color:#ffffff; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:999px;">${notificationsList.filter((n) => !n.read).length}</span>`
+              : ''
+          }
         </button>
         <button class="rev-nav-item" id="nav-rev-profile">
           ${revIcons.user} Profil
@@ -1176,7 +1503,7 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
       <!-- SIDEBAR FOOTER: USER CARD -->
       <div class="rev-sidebar-footer" id="rev-user-card" title="Klik untuk membuka profil">
         <div class="rev-avatar-circle">
-          BS
+          ${getReviewerInitials(reviewerUser.name)}
         </div>
         <div class="rev-user-meta">
           <span class="rev-user-name">${reviewerUser.name}</span>
@@ -1201,10 +1528,10 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
         <div class="rev-topbar-actions">
           <button class="rev-icon-btn" id="rev-btn-bell" title="Notifikasi Review">
             ${revIcons.bell}
-            <span class="rev-badge-dot"></span>
+            ${notificationsList.some((n) => !n.read) ? '<span class="rev-badge-dot"></span>' : ''}
           </button>
           <div class="rev-top-avatar" id="rev-btn-avatar" title="${reviewerUser.name}">
-            BS
+            ${getReviewerInitials(reviewerUser.name)}
           </div>
         </div>
       </header>
@@ -1234,6 +1561,7 @@ export function renderReviewerApp(containerSelector = '#reviewer-app') {
   `
 
   attachReviewerListeners()
+  hydratePdfPreviewContainers()
 }
 
 // ─────────────────────────────────────────
@@ -1266,6 +1594,7 @@ function attachReviewerListeners() {
     revMobileMenuOpen = false
     state.currentView = 'dashboard'
     renderReviewerApp()
+    if (reviewerUser.email) void hydrateReviewerFromApi(reviewerUser.email)
   })
 
   document.getElementById('nav-rev-my-reviews')?.addEventListener('click', () => {
@@ -1278,41 +1607,86 @@ function attachReviewerListeners() {
     revMobileMenuOpen = false
     state.currentView = 'assigned-papers'
     renderReviewerApp()
+    if (reviewerUser.email) void hydrateReviewerFromApi(reviewerUser.email)
   })
 
-  document.getElementById('nav-rev-notifications')?.addEventListener('click', () => {
+  const openReviewerNotifications = () => {
     revMobileMenuOpen = false
     state.currentView = 'notifications'
+    notificationsList.forEach((n) => {
+      n.read = true
+    })
     renderReviewerApp()
-  })
+    if (reviewerUser.email) {
+      apiRequest('/api/notifications/read-all', {
+        method: 'PATCH',
+        body: JSON.stringify({ audience: 'reviewer', userEmail: reviewerUser.email }),
+      })
+        .then(() => hydrateReviewerFromApi(reviewerUser.email))
+        .catch(() => {})
+    }
+  }
+
+  document.getElementById('nav-rev-notifications')?.addEventListener('click', openReviewerNotifications)
 
   document.getElementById('nav-rev-profile')?.addEventListener('click', () => {
     revMobileMenuOpen = false
+    revProfilePassMsg = null
     state.profileModalOpen = true
     renderReviewerApp()
   })
 
   document.getElementById('rev-user-card')?.addEventListener('click', () => {
     revMobileMenuOpen = false
+    revProfilePassMsg = null
     state.profileModalOpen = true
     renderReviewerApp()
   })
 
   document.getElementById('rev-btn-avatar')?.addEventListener('click', () => {
+    revProfilePassMsg = null
     state.profileModalOpen = true
     renderReviewerApp()
   })
 
-  document.getElementById('rev-btn-bell')?.addEventListener('click', () => {
-    state.currentView = 'notifications'
-    renderReviewerApp()
-  })
+  document.getElementById('rev-btn-bell')?.addEventListener('click', openReviewerNotifications)
 
   document.getElementById('nav-rev-logout')?.addEventListener('click', () => {
     revMobileMenuOpen = false
     if (confirm('Apakah Anda ingin keluar dari Portal Reviewer?')) {
       state.isLoggedIn = false
-      showToast('Anda telah keluar dari Portal Reviewer.')
+      clearSavedAuthSession('reviewer')
+      window.location.href = '/'
+    }
+  })
+
+  document.getElementById('form-rev-change-password')?.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const currentPassword = (document.getElementById('rev-cur-pass') as HTMLInputElement)?.value || ''
+    const newPassword = (document.getElementById('rev-new-pass') as HTMLInputElement)?.value || ''
+    const confirmPass = (document.getElementById('rev-conf-pass') as HTMLInputElement)?.value || ''
+    if (newPassword.length < 8) {
+      revProfilePassMsg = { type: 'error', text: 'Kata sandi baru minimal harus 8 karakter.' }
+      renderReviewerApp()
+      return
+    }
+    if (newPassword !== confirmPass) {
+      revProfilePassMsg = { type: 'error', text: 'Konfirmasi kata sandi baru tidak cocok.' }
+      renderReviewerApp()
+      return
+    }
+    try {
+      await apiRequest('/api/auth/change-password', {
+        method: 'PUT',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      })
+      revProfilePassMsg = { type: 'success', text: 'Kata sandi berhasil diperbarui.' }
+      renderReviewerApp()
+    } catch (err) {
+      revProfilePassMsg = {
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengubah kata sandi.',
+      }
       renderReviewerApp()
     }
   })
@@ -1324,6 +1698,9 @@ function attachReviewerListeners() {
       if (view) {
         state.currentView = view
         renderReviewerApp()
+        if (reviewerUser.email && ['revisi-paper', 'final-paper', 'assigned-papers', 'notifications', 'review-paper'].includes(view)) {
+          hydrateReviewerFromApi(reviewerUser.email)
+        }
       }
     })
   })
@@ -1359,8 +1736,34 @@ function attachReviewerListeners() {
   document.querySelectorAll<HTMLElement>('[data-notif-view]').forEach((item) => {
     item.addEventListener('click', () => {
       const targetView = item.dataset.notifView as ReviewerView
+      const paperId = item.dataset.paperId
+      if (paperId) state.selectedPaperId = paperId
       if (targetView) {
         state.currentView = targetView
+        renderReviewerApp()
+        if (reviewerUser.email) {
+          hydrateReviewerFromApi(reviewerUser.email)
+        }
+      }
+    })
+  })
+
+  // Revisi Paper: paper selector & quick jump buttons
+  document.getElementById('revisi-select-paper')?.addEventListener('change', (e) => {
+    const pid = (e.target as HTMLSelectElement).value
+    if (pid) {
+      state.selectedPaperId = pid
+      state.revisiCatatan = ''
+      renderReviewerApp()
+    }
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-jump-revision-paper').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.dataset.paperId
+      if (pid) {
+        state.selectedPaperId = pid
+        state.revisiCatatan = ''
         renderReviewerApp()
       }
     })
@@ -1405,34 +1808,117 @@ function attachReviewerListeners() {
 
   // Manuscript preview & downloads
   document.getElementById('btn-preview-manuscript')?.addEventListener('click', () => {
+    state.previewDocType = 'manuscript'
     state.previewModalOpen = true
     renderReviewerApp()
+  })
+
+  document.getElementById('btn-preview-revisi-inline')?.addEventListener('click', () => {
+    state.previewDocType = 'revision'
+    state.previewModalOpen = true
+    renderReviewerApp()
+  })
+
+  document.getElementById('btn-preview-revisi')?.addEventListener('click', () => {
+    state.previewDocType = 'revision'
+    state.previewModalOpen = true
+    renderReviewerApp()
+  })
+
+  document.getElementById('btn-preview-initial-from-revisi')?.addEventListener('click', () => {
+    state.previewDocType = 'manuscript'
+    state.previewModalOpen = true
+    renderReviewerApp()
+  })
+
+  document.getElementById('btn-preview-final-pdf')?.addEventListener('click', () => {
+    state.previewDocType = 'final'
+    state.previewModalOpen = true
+    renderReviewerApp()
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.rev-preview-doc-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = btn.dataset.previewType as 'manuscript' | 'revision' | 'final'
+      if (t) {
+        state.previewDocType = t
+        renderReviewerApp()
+      }
+    })
   })
 
   document.getElementById('btn-download-manuscript')?.addEventListener('click', (e) => {
     const file = (e.currentTarget as HTMLElement).dataset.file || 'manuscript.pdf'
     const paper = getSelectedPaper()
-    window.open(`/api/submissions/${encodeURIComponent(paper.id)}/download`, '_blank')
+    window.open(appendAuthTokenToUrl(`/api/submissions/${encodeURIComponent(paper.id)}/download?type=manuscript`), '_blank')
     showToast(`Mengunduh manuskrip: ${file}`)
   })
 
   document.getElementById('download-manuscript-revisi')?.addEventListener('click', () => {
-    showToast('Mengunduh Manuscript revisi.pdf (2.8 MB)')
-  })
-
-  document.getElementById('download-response-reviewers')?.addEventListener('click', () => {
-    showToast('Mengunduh Response to reviewers.pdf (620 KB)')
-  })
-
-  document.getElementById('btn-download-final-pdf')?.addEventListener('click', () => {
-    showToast('Mengunduh ICTI2026_PD1042_Final.pdf (3.1 MB)')
+    const paper = getSelectedPaper()
+    if (!paper.revisionFile && !paper.revisionUrl) {
+      showToast('File revisi belum tersedia untuk diunduh.')
+      return
+    }
+    window.open(appendAuthTokenToUrl(`/api/submissions/${encodeURIComponent(paper.id)}/download?type=revision`), '_blank')
+    showToast(`Mengunduh file revisi: ${paper.revisionFile || `revisi_${paper.id}.pdf`}`)
   })
 
   document.getElementById('btn-download-final-btn')?.addEventListener('click', () => {
-    showToast('Mengunduh ICTI2026_PD1042_Final.pdf (3.1 MB)')
+    const paper = getSelectedPaper()
+    if (!paper.finalFile && !paper.finalUrl) {
+      showToast('File final paper belum diunggah oleh author.')
+      return
+    }
+    window.open(appendAuthTokenToUrl(`/api/submissions/${encodeURIComponent(paper.id)}/download?type=final`), '_blank')
+    showToast(`Mengunduh final paper: ${paper.finalFile || `final_${paper.id}.pdf`}`)
   })
 
-  const saveReviewAction = (isFinal: boolean) => {
+  // Assignment Accept / Decline (COI)
+  document.getElementById('btn-accept-assignment')?.addEventListener('click', async () => {
+    const paper = getSelectedPaper()
+    if (!paper.assignmentId) return
+    try {
+      await apiRequest(`/api/assignments/${paper.assignmentId}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'accepted' }),
+      })
+      paper.responseStatus = 'accepted'
+      showToast(`Penugasan review ${paper.id} diterima.`)
+      renderReviewerApp()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengonfirmasi penugasan.')
+    }
+  })
+
+  document.getElementById('btn-toggle-decline-box')?.addEventListener('click', () => {
+    const box = document.getElementById('decline-assignment-box')
+    if (box) {
+      box.style.display = box.style.display === 'none' ? '' : 'none'
+    }
+  })
+
+  document.getElementById('btn-confirm-decline-assignment')?.addEventListener('click', async () => {
+    const paper = getSelectedPaper()
+    if (!paper.assignmentId) return
+    const selReason = (document.getElementById('decline-reason-select') as HTMLSelectElement)?.value || ''
+    const note = (document.getElementById('decline-reason-note') as HTMLTextAreaElement)?.value.trim() || ''
+    const reason = note ? `${selReason} — ${note}` : selReason
+    try {
+      await apiRequest(`/api/assignments/${paper.assignmentId}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ decision: 'declined', reason }),
+      })
+      paper.responseStatus = 'declined'
+      paper.declineReason = reason
+      showToast(`Penugasan ${paper.id} ditolak & dilaporkan ke Admin.`)
+      renderReviewerApp()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengirim penolakan tugas.')
+    }
+  })
+
+  const saveReviewAction = async (isFinal: boolean) => {
     const orig = (document.getElementById('input-orig') as HTMLSelectElement)?.value || ''
     const metod = (document.getElementById('input-metod') as HTMLSelectElement)?.value || ''
     const kej = (document.getElementById('input-kejelasan') as HTMLSelectElement)?.value || ''
@@ -1466,19 +1952,23 @@ function attachReviewerListeners() {
       state.reviewErrorMsg = ''
       showToast(`Draft penilaian ${paper.id} disimpan (Status tetap In Review).`)
     }
-    apiRequest(`/api/reviews/${encodeURIComponent(paper.id)}`, {
-      method: 'POST',
-      body: JSON.stringify({
-        reviewerName: reviewerUser.name,
-        originalitas: orig,
-        metodologi: metod,
-        kejelasan: kej,
-        komentar: komen,
-        rekomendasi: rekom,
-        isFinal,
-      }),
-    }).catch(() => {})
-    renderReviewerApp()
+    try {
+      await apiRequest(`/api/reviews/${encodeURIComponent(paper.id)}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reviewerName: reviewerUser.name,
+          originalitas: orig,
+          metodologi: metod,
+          kejelasan: kej,
+          komentar: komen,
+          rekomendasi: rekom,
+          isFinal,
+        }),
+      })
+      if (reviewerUser.email) await hydrateReviewerFromApi(reviewerUser.email)
+    } catch {
+      renderReviewerApp()
+    }
   }
 
   document.getElementById('btn-save-draft-review')?.addEventListener('click', () => {
@@ -1499,21 +1989,51 @@ function attachReviewerListeners() {
   })
 
   // Revisi Paper: Terima revisi
-  document.getElementById('btn-terima-revisi')?.addEventListener('click', () => {
-    const notes = (document.getElementById('input-catatan-revisi') as HTMLTextAreaElement)?.value || ''
+  document.getElementById('btn-terima-revisi')?.addEventListener('click', async () => {
+    const notes = (document.getElementById('input-catatan-revisi') as HTMLTextAreaElement)?.value.trim() || ''
+    const paper = getSelectedPaper()
     state.revisiCatatan = notes
-    showToast('Revisi paper diterima! Status diperbarui menjadi Final Paper.')
-    state.currentView = 'final-paper'
-    renderReviewerApp()
+    try {
+      await apiRequest(`/api/reviews/${encodeURIComponent(paper.id)}/revision-evaluation`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reviewerName: reviewerUser.name,
+          decision: 'accept',
+          notes,
+        }),
+      })
+      state.revisiCatatan = ''
+      showToast(`Evaluasi revisi ${paper.id} diterima & tercatat di riwayat!`)
+      state.currentView = 'final-paper'
+      if (reviewerUser.email) await hydrateReviewerFromApi(reviewerUser.email)
+      else renderReviewerApp()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan evaluasi revisi.')
+    }
   })
 
   // Revisi Paper: Minta revisi lanjutan
-  document.getElementById('btn-minta-revisi-lanjutan')?.addEventListener('click', () => {
-    const notes = (document.getElementById('input-catatan-revisi') as HTMLTextAreaElement)?.value || ''
+  document.getElementById('btn-minta-revisi-lanjutan')?.addEventListener('click', async () => {
+    const notes = (document.getElementById('input-catatan-revisi') as HTMLTextAreaElement)?.value.trim() || ''
+    const paper = getSelectedPaper()
     state.revisiCatatan = notes
-    showToast('Permintaan revisi lanjutan telah dikirimkan ke Author.')
-    state.currentView = 'assigned-papers'
-    renderReviewerApp()
+    try {
+      await apiRequest(`/api/reviews/${encodeURIComponent(paper.id)}/revision-evaluation`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reviewerName: reviewerUser.name,
+          decision: 'request_more',
+          notes,
+        }),
+      })
+      state.revisiCatatan = ''
+      showToast(`Permintaan revisi lanjutan untuk ${paper.id} telah dikirim ke Author & tercatat di riwayat.`)
+      state.currentView = 'assigned-papers'
+      if (reviewerUser.email) await hydrateReviewerFromApi(reviewerUser.email)
+      else renderReviewerApp()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengirim permintaan revisi lanjutan.')
+    }
   })
 
   // Profile Modal Closes
