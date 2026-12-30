@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: pubdesk-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MYSQL_HOST
+        sync: false
+      - key: MYSQL_PORT
+        value: "4000"
+      - key: MYSQL_USER
+        sync: false
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_DATABASE
+        value: pubdesk
+      - key: MYSQL_SSL
+        value: strict
+      - key: CORS_ORIGIN
+        sync: false
+      - key: GMAIL_SCRIPT_URL
+        sync: false
